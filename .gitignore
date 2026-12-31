@@ -1,0 +1,11 @@
+# Compilación
+/build*/
+/compilacion/
+/src/
+/pkg/
+*.pkg.tar*
+/android/salida/
+*.idsig
+# Llaves de firma: nunca se publican
+*.jks
+*.keystore

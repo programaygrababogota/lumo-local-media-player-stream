@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Biblioteca musical: base de datos local, exploración de carpetas y carátulas.
+#pragma once
+#include <QHash>
+#include <QImage>
+#include <QObject>
+#include <QSqlDatabase>
+#include <QStringList>
+#include <QThread>
+#include <QVector>
+#include <atomic>
+
+struct Pista {
+    qint64 id = 0;
+    QString ruta, titulo, artista, albumArtista, album, genero, formato;
+    int anio = 0, disco = 0, numero = 0, canales = 0, frecuencia = 0, bits = 0;
+    qint64 duracionMs = 0, tamano = 0, tasa = 0;
+};
+Q_DECLARE_METATYPE(Pista)
+
+struct Grupo { QString nombre, detalle; int cantidad = 0; qint64 ejemplo = 0; qint64 id = 0; };
+
+QString normalizar(const QString &s); // minúsculas y sin tildes, para buscar y ordenar
+QString duracionTexto(qint64 ms);
+const QStringList &extensionesAudio();
+bool esAudio(const QString &ruta);
+
+// Una conexión por hilo; cada instancia pertenece al hilo que la crea.
+class Biblioteca {
+public:
+    enum Orden { PorArtista, PorTitulo, PorAlbum, PorDuracion, PorAnio, PorFormato };
+    explicit Biblioteca(const QString &archivo);
+    ~Biblioteca();
+    Biblioteca(const Biblioteca &) = delete;
+
+    static QString archivoPredeterminado();
+    // Comprueba la integridad; si está dañada la aparta y empieza una nueva. Devuelve verdadero si la reemplazó.
+    static bool repararSiHaceFalta(const QString &archivo);
+
+    QStringList carpetas() const;
+    void agregarCarpeta(const QString &c);
+    void quitarCarpeta(const QString &c);
+
+    int total() const;
+    QVector<qint64> ids(const QString &busqueda, Orden orden, bool descendente = false) const;
+    QVector<qint64> idsDeArtista(const QString &artista) const;
+    QVector<qint64> idsDeAlbum(const QString &album, const QString &artista) const;
+    QVector<qint64> idsDeGenero(const QString &genero) const;
+    QVector<qint64> idsDeLista(qint64 lista) const;
+    QVector<Pista> pistas(const QVector<qint64> &ids) const; // conserva el orden pedido
+    Pista pista(qint64 id) const;
+    qint64 idDeRuta(const QString &ruta) const;
+
+    QVector<Grupo> artistas(const QString &busqueda = {}) const;
+    QVector<Grupo> generos(const QString &busqueda = {}) const;
+    QVector<Grupo> albumes(const QString &busqueda = {}, const QString &artista = {}) const; // nombre=álbum, detalle=artista
+
+    QVector<Grupo> listas() const;
+    qint64 crearLista(const QString &nombre);
+    void renombrarLista(qint64 id, const QString &nombre);
+    void borrarLista(qint64 id);
+    void agregarALista(qint64 id, const QVector<qint64> &pistas);
+    void quitarDeLista(qint64 id, const QVector<int> &posiciones);
+
+    // Registra archivos sueltos (abiertos a mano) sin mezclarlos con la biblioteca.
+    qint64 registrarSuelto(const QString &ruta);
+    void guardar(const Pista &p, qint64 mtime, bool suelta);
+
+    // Dispositivos emparejados
+    struct Dispositivo { qint64 id; QString nombre, ultimo; };
+    void agregarDispositivo(const QString &nombre, const QByteArray &huella);
+    qint64 dispositivoPorHuella(const QByteArray &huella) const;
+    void tocarDispositivo(qint64 id);
+    QVector<Dispositivo> dispositivos() const;
+    void quitarDispositivo(qint64 id);
+
+    QSqlDatabase &base() { return m_db; }
+    static Pista leerArchivo(const QString &ruta);
+
+private:
+    void ejecutar(const QString &sql) const;
+    QVector<qint64> consultarIds(const QString &sql, const QVariantList &v) const;
+    QString m_conexion;
+    mutable QSqlDatabase m_db;
+};
+
+class Explorador : public QThread {
+    Q_OBJECT
+public:
+    explicit Explorador(const QString &base, QObject *padre = nullptr) : QThread(padre), m_base(base) {}
+    ~Explorador() override { detener(); }
+    void detener() { m_parar = true; wait(); }
+    int fallidos() const { return m_fallidos; }
+signals:
+    void avance(int revisados, int nuevos, const QString &actual);
+    void hayCambios();
+    void terminado(int total, int nuevos, int quitados, int fallidos);
+protected:
+    void run() override;
+private:
+    void explorar();
+    QString m_base;
+    std::atomic<bool> m_parar{false};
+    std::atomic<int> m_fallidos{0};
+};
+
+// Busca la carátula (incrustada o en la carpeta) y guarda una miniatura.
+class Caratulas {
+public:
+    static QImage cargar(const Pista &p, int lado = 360);
+    static QString miniatura(const Pista &p);
+private:
+    static QByteArray original(const Pista &p);
+};

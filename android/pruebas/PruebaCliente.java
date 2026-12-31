@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import org.lumo.movil.*;
+import java.io.*;
+import java.net.*;
+import java.util.*;
+import java.util.regex.*;
+import org.json.*;
+
+/** Prueba el cliente de la aplicación contra el servidor real de Lumo. */
+public class PruebaCliente {
+    static int bien, mal;
+    static void ok(boolean c, String q) { if (c) bien++; else mal++; System.out.println((c ? "  bien " : "✗ FALLA ") + q); }
+    interface F { Object f() throws Exception; }
+    static ErrorRed falla(F f) { try { f.f(); return null; } catch (ErrorRed e) { return e; } catch (Exception e) { throw new RuntimeException(e); } }
+    static String linea(BufferedReader r, String que) throws IOException { for (String l; (l = r.readLine()) != null; ) if (l.contains(que)) return l; return ""; }
+    static byte[] crudo(int puerto, String pet) throws IOException { try (Socket s = new Socket("127.0.0.1", puerto)) { s.setSoTimeout(6000); s.getOutputStream().write(pet.getBytes("ISO-8859-1")); ByteArrayOutputStream b = new ByteArrayOutputStream(); try { byte[] t = new byte[8192]; for (int n; (n = s.getInputStream().read(t)) > 0; ) b.write(t, 0, n); } catch (SocketTimeoutException e) { } return b.toByteArray(); } }
+
+    public static void main(String[] a) throws Exception {
+        ProcessBuilder pb = new ProcessBuilder(a[0], "--servidor"); pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+        Process p = pb.start();
+        BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), "UTF-8"));
+        try {
+            Matcher m = Pattern.compile("(\\d{6})$").matcher(linea(r, "Código")); m.find(); String codigo = m.group(1);
+            new Thread() { public void run() { try { while (r.readLine() != null) { } } catch (IOException e) { } } }.start();
+            List<Cliente.Equipo> eq = Cliente.descubrir(1500);
+            ok(!eq.isEmpty() && eq.get(0).puerto == 4747, "detección automática en la red: " + eq.size());
+            final String host = eq.isEmpty() ? "127.0.0.1" : eq.get(0).host;
+            Cliente c = new Cliente();
+            ok(falla(() -> c.consultar("/api/estado")) != null, "sin emparejar no se conecta");
+            Cliente intruso = new Cliente();
+            intruso.cargar("{\"nombre\":\"x\",\"llave\":\"" + "0".repeat(64) + "\",\"puerto\":4747,\"direcciones\":[{\"direccion\":\"127.0.0.1\"}]}");
+            ErrorRed e = falla(() -> intruso.consultar("/api/artistas?")); ok(e != null && e.codigo == 401, "llave inventada rechazada: " + (e == null ? "" : e.getMessage()));
+            e = falla(() -> { c.emparejar(host, 4747, codigo.equals("000000") ? "111111" : "000000", "Prueba"); return 0; }); ok(e != null && e.codigo == 403, "código incorrecto: " + (e == null ? "" : e.getMessage()));
+            c.emparejar(host, 4747, codigo, "Samsung de prueba ñ");
+            ok(c.emparejado() && c.llave().length() == 64, "emparejado con " + c.nombre());
+            e = falla(() -> { new Cliente().emparejar(host, 4747, codigo, "Otro"); return 0; }); ok(e != null && e.codigo == 403, "el código sirve una sola vez");
+            Cliente c2 = new Cliente(); c2.cargar(c.guardar());
+            JSONObject est = c2.consultar("/api/estado"); ok(est.getInt("canciones") > 0, "sesión recuperada; canciones: " + est.getInt("canciones"));
+            // una dirección muerta delante no impide conectar
+            JSONObject perfil = new JSONObject(c.guardar()); JSONArray d = new JSONArray().put(new JSONObject().put("direccion", "192.0.2.77")); for (int i = 0; i < perfil.getJSONArray("direcciones").length(); i++) d.put(perfil.getJSONArray("direcciones").get(i)); perfil.put("direcciones", d);
+            Cliente c3 = new Cliente(); c3.cargar(perfil.toString()); long t0 = System.currentTimeMillis(); c3.consultar("/api/estado"); ok(System.currentTimeMillis() - t0 < 1500, "elige la dirección que responde en " + (System.currentTimeMillis() - t0) + " ms");
+            List<Cancion> todas = c.canciones("buscar="); ok(todas.size() == est.getInt("canciones"), "catálogo completo: " + todas.size());
+            JSONArray ar = c.consultar("/api/artistas?cuantos=500").getJSONArray("artistas"); ok(ar.length() > 0, "artistas: " + ar.length());
+            String n0 = ar.getJSONObject(0).getString("nombre"); ok(c.canciones("artista=" + Cliente.codificar(n0)).size() == ar.getJSONObject(0).getInt("cantidad"), "canciones de «" + n0 + "»");
+            JSONObject al = c.consultar("/api/albumes?").getJSONArray("albumes").getJSONObject(0); ok(!c.canciones("album=" + Cliente.codificar(al.getString("nombre")) + "&artista=" + Cliente.codificar(al.getString("detalle"))).isEmpty(), "canciones del álbum " + al.getString("nombre"));
+            ok(c.canciones("buscar=" + Cliente.codificar("ultimo BUS")).size() > 0, "búsqueda sin tildes");
+            File tmp = new File("/tmp/bajadas"); tmp.mkdirs();
+            Map<String, Integer> tipos = new TreeMap<>();
+            for (Cancion x : todas) {
+                HttpURLConnection h = c.abrir(c.urlAudio(x.id, false), 0);
+                long largo = h.getContentLengthLong(); byte[] b = Cliente.leerTodo(h.getInputStream(), 1 << 28);
+                File f = new File(tmp, x.id + "." + x.extension); try (FileOutputStream o = new FileOutputStream(f)) { o.write(b); }
+                if (b.length != largo || b.length < 1000) ok(false, "descarga incompleta de " + x.titulo + " " + b.length + "/" + largo);
+                tipos.merge(x.extension + (x.convertida ? " (convertida)" : ""), 1, Integer::sum);
+                if (x.id % 9 == 0) { // continuar a la mitad debe dar el mismo contenido
+                    byte[] q = Cliente.leerTodo(c.abrir(c.urlAudio(x.id, false), largo / 2).getInputStream(), 1 << 28);
+                    ok(Arrays.equals(q, Arrays.copyOfRange(b, (int) (largo / 2), b.length)), "reanudar descarga: " + x.titulo);
+                }
+            }
+            ok(true, "descargadas " + todas.size() + ": " + tipos);
+            Cancion x = todas.get(0); HttpURLConnection li = c.abrir(c.urlAudio(x.id, true), 0); byte[] lb = Cliente.leerTodo(li.getInputStream(), 1 << 28); try (FileOutputStream o = new FileOutputStream("/tmp/bajadas/liviana.opus")) { o.write(lb); } ok(new String(lb, 0, 4).equals("OggS"), "versión liviana: " + lb.length / 1024 + " kibibytes");
+            try { byte[] im = Cliente.leerTodo(c.abrir(c.urlCaratula(x.id), 0).getInputStream(), 1 << 24); ok(im[0] == (byte) 0xFF && im[1] == (byte) 0xD8, "carátula"); } catch (ErrorRed z) { ok(z.codigo == 404, "sin carátula: " + z.getMessage()); }
+            e = falla(() -> c.abrir(c.urlAudio(99999999, false), 0)); ok(e != null && e.codigo == 404, "canción inexistente: " + e.getMessage());
+            // simultáneas
+            List<Thread> hs = new ArrayList<>(); int[] fallas = {0};
+            for (int i = 0; i < 24; i++) { final Cancion y = todas.get(i % todas.size()); Thread h = new Thread(() -> { try { for (int k = 0; k < 5; k++) { Cliente.leerTodo(c.abrir(c.urlAudio(y.id, false), 0).getInputStream(), 1 << 28); c.consultar("/api/albumes?"); } } catch (Exception z) { synchronized (fallas) { fallas[0]++; } } }); hs.add(h); h.start(); }
+            for (Thread h : hs) h.join(); ok(fallas[0] == 0, "240 peticiones simultáneas, fallas: " + fallas[0]);
+            // seguridad
+            String au = "Authorization: Bearer " + c.llave() + "\r\n";
+            ok(new String(crudo(4747, "GET /../../../etc/passwd HTTP/1.1\r\nConnection: close\r\n\r\n")).contains(" 401 "), "ruta fuera de la biblioteca sin llave");
+            ok(new String(crudo(4747, "GET /api/audio/..%2f..%2fetc%2fpasswd HTTP/1.1\r\nConnection: close\r\n" + au + "\r\n")).contains(" 404 "), "ruta manipulada con llave");
+            ok(new String(crudo(4747, "GET /api/audio/" + x.id + " HTTP/1.1\r\nConnection: close\r\nRange: bytes=999999999-\r\n" + au + "\r\n")).contains(" 416 "), "rango imposible");
+            ok(new String(crudo(4747, "basura\r\n\r\n")).contains(" 400 "), "petición sin sentido");
+            ok(new String(crudo(4747, "GET / HTTP/1.1\r\n" + "X: " + "a".repeat(40000) + "\r\n\r\n")).contains(" 431 "), "encabezado gigante");
+            ok(new String(crudo(4747, "POST /api/emparejar HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n")).contains(" 413 "), "cuerpo gigante");
+            ok(new String(crudo(4747, "DELETE /api/estado HTTP/1.1\r\nConnection: close\r\n" + au + "\r\n")).contains(" 405 "), "método no permitido");
+            ok(new String(crudo(4747, "GET / HTTP/1.1\r\nConnection: close\r\n\r\n"), "UTF-8").contains("Lumo Móvil"), "página de instalación");
+            Random z = new Random(1); for (int i = 0; i < 300; i++) { byte[] g = new byte[z.nextInt(600)]; z.nextBytes(g); try (Socket s = new Socket("127.0.0.1", 4747)) { s.getOutputStream().write(g); if (i % 2 == 0) s.getOutputStream().write("\r\n\r\n".getBytes()); } catch (IOException w) { } }
+            c.olvidarConexion(); ok(c.consultar("/api/estado").has("nombre"), "sigue en pie tras 300 envíos de datos al azar");
+            p.destroy(); p.waitFor(); c.olvidarConexion(); long t1 = System.currentTimeMillis(); e = falla(() -> c.consultar("/api/estado")); ok(e != null && e.codigo == 0 && System.currentTimeMillis() - t1 < 7000, "computador apagado: " + (e == null ? "" : e.getMessage()));
+            c.cargar("{{{no es un perfil"); ok(!c.emparejado(), "perfil dañado no cierra la aplicación");
+            ok(Cancion.limpiar("AC/DC: ¿Qué?").equals("AC_DC_ ¿Qué_") && Cancion.limpiar("...").equals("Sin nombre"), "nombres de archivo válidos");
+        } finally { p.destroy(); }
+        System.out.println("\n" + bien + " comprobaciones correctas, " + mal + " fallas"); System.exit(mal == 0 ? 0 : 1);
+    }
+}

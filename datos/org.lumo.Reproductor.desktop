@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Lumo
+GenericName=Reproductor de música
+Comment=Reproduce tu música, con ecualizador, sonido 7.1 y envío al celular
+Exec=lumo %F
+Icon=org.lumo.Reproductor
+Terminal=false
+Categories=AudioVideo;Audio;Player;Qt;
+Keywords=música;audio;mp3;flac;canciones;
+StartupWMClass=lumo
+MimeType=audio/mpeg;audio/flac;audio/x-flac;audio/ogg;audio/x-vorbis+ogg;audio/x-opus+ogg;audio/mp4;audio/aac;audio/x-wav;audio/vnd.wave;audio/x-aiff;audio/x-ms-wma;audio/x-ape;audio/x-wavpack;audio/x-tta;audio/x-musepack;audio/x-dsf;audio/ac3;audio/vnd.dts;audio/x-matroska;audio/x-mpegurl;audio/x-scpls;
