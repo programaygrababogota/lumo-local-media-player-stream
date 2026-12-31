@@ -20,7 +20,7 @@ import android.view.View;
 /** Botones, pantalla luminosa y superficies de vidrio dibujados a mano. */
 final class Vidrio {
     private Vidrio() {}
-    static final int PLAY = 0, PAUSA = 1, ANTERIOR = 2, SIGUIENTE = 3, ALEATORIO = 4, REPETIR = 5, REPETIR_UNA = 6, BAJAR = 7, LISTA = 8, ERROR = 9, ESPERA = 10, MENU = 11, ATRAS = 12, COLA = 13, BUSCAR = 14, DISCO = 15, CERRAR = 16;
+    static final int PLAY = 0, PAUSA = 1, ANTERIOR = 2, SIGUIENTE = 3, ALEATORIO = 4, REPETIR = 5, REPETIR_UNA = 6, BAJAR = 7, LISTA = 8, ERROR = 9, ESPERA = 10, MENU = 11, ATRAS = 12, COLA = 13, BUSCAR = 14, DISCO = 15, CERRAR = 16, ADELANTE = 17, AMPLIAR = 18;
 
     static void icono(Canvas k, int i, RectF r, int color, Paint p) {
         k.save(); k.translate(r.left, r.top); k.scale(r.width() / 24, r.height() / 24);
@@ -39,6 +39,8 @@ final class Vidrio {
             case ESPERA: p.setStyle(Paint.Style.STROKE); k.drawCircle(12, 12, 8, p); linea(a, 12, 7.5f, 12, 12, 15, 14); k.drawPath(a, p); break;
             case MENU: k.drawCircle(12, 5, 2, p); k.drawCircle(12, 12, 2, p); k.drawCircle(12, 19, 2, p); break;
             case ATRAS: p.setStyle(Paint.Style.STROKE); linea(a, 15, 5, 8, 12, 15, 19); k.drawPath(a, p); break;
+            case ADELANTE: p.setStyle(Paint.Style.STROKE); linea(a, 9, 5, 16, 12, 9, 19); k.drawPath(a, p); break;
+            case AMPLIAR: p.setStyle(Paint.Style.STROKE); linea(a, 9, 4, 4, 4, 4, 9); linea(a, 15, 4, 20, 4, 20, 9); linea(a, 9, 20, 4, 20, 4, 15); linea(a, 15, 20, 20, 20, 20, 15); k.drawPath(a, p); break;
             case COLA: p.setStyle(Paint.Style.STROKE); linea(a, 4, 7, 20, 7); linea(a, 4, 12, 20, 12); linea(a, 4, 17, 12, 17); k.drawPath(a, p); break;
             case BUSCAR: p.setStyle(Paint.Style.STROKE); k.drawCircle(10.5f, 10.5f, 6, p); linea(a, 15, 15, 20, 20); k.drawPath(a, p); break;
             case DISCO: p.setStyle(Paint.Style.STROKE); k.drawCircle(12, 12, 9, p); p.setStyle(Paint.Style.FILL); k.drawCircle(12, 12, 3, p); break;
@@ -59,6 +61,8 @@ final class Vidrio {
         p.setShader(new LinearGradient(0, cy - q * 0.95f, 0, cy + q * 0.07f, 0xe0ffffff, 0x12ffffff, Shader.TileMode.CLAMP)); k.drawOval(cx - q * 0.74f, cy - q * 0.95f, cx + q * 0.74f, cy + q * 0.07f, p);
         p.setShader(null);
     }
+
+    static String corta(String s, Paint p, float w) { return android.text.TextUtils.ellipsize(s, new android.text.TextPaint(p), w, android.text.TextUtils.TruncateAt.END).toString(); }
 
     static class Boton extends View {
         private int icono; private final boolean esfera; private boolean acento; private float brillo; private final Paint p = new Paint(); private final RectF r = new RectF();
@@ -146,17 +150,27 @@ final class Vidrio {
 
     /** Pantalla luminosa con dígitos de siete segmentos. */
     static class Pantalla extends View {
-        private String titulo = "", detalle = "", extra = ""; private long pos, total; private final Paint p = new Paint(); private static final int[] SEG = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};
+        private String titulo = "", detalle = "", extra = ""; private long pos, total, desde; private boolean mueve; private final Paint p = new Paint(); private static final int[] SEG = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};
         Pantalla(Context c) { super(c); }
-        void textos(String a, String b, String e) { if (!a.equals(titulo) || !b.equals(detalle) || !e.equals(extra)) { titulo = a; detalle = b; extra = e; setContentDescription(a + ", " + b); invalidate(); } }
+        void textos(String a, String b, String e) { if (!a.equals(titulo) || !b.equals(detalle) || !e.equals(extra)) { if (!a.equals(titulo)) desde = android.os.SystemClock.uptimeMillis(); titulo = a; detalle = b; extra = e; setContentDescription(a + ", " + b); invalidate(); } }
+        void mover(boolean m) { if (m != mueve) { mueve = m; invalidate(); } }
         void tiempo(long a, long b) { if (a / 1000 != pos / 1000 || b != total) { pos = a; total = b; invalidate(); } }
-        private String corta(String s, float w) { return android.text.TextUtils.ellipsize(s, new android.text.TextPaint(p), w, android.text.TextUtils.TruncateAt.END).toString(); }
+        /** Texto centrado; si no cabe, se desliza mientras suena la música. */
+        private void centrado(Canvas k, String s, float y, float w, float x) {
+            float l = p.measureText(s), util = w - 2 * x, d = getResources().getDisplayMetrics().density;
+            if (l <= util) { p.setTextAlign(Paint.Align.CENTER); k.drawText(s, w / 2, y, p); p.setTextAlign(Paint.Align.LEFT); return; }
+            if (!mueve) { k.drawText(corta(s, p, util), x, y, p); return; }
+            long t = android.os.SystemClock.uptimeMillis() - desde - 1500; // espera antes de empezar a moverse
+            float vuelta = l + 40 * d, q = t <= 0 ? 0 : t * 0.03f * d % vuelta;
+            k.save(); k.clipRect(x, 0, w - x, getHeight()); k.drawText(s, x - q, y, p); k.drawText(s, x - q + vuelta, y, p); k.restore();
+            if (isShown()) postInvalidateDelayed(t <= 0 ? -t + 1 : 25);
+        }
         @Override protected void onDraw(Canvas k) {
             Tono t = Tono.t; float d = getResources().getDisplayMetrics().density, w = getWidth(), h = getHeight(), r = 10 * d, x = 14 * d;
             p.reset(); p.setAntiAlias(true); p.setColor(t.borde); k.drawRoundRect(0, 0, w, h, r, r, p);
             p.setShader(new LinearGradient(0, 0, 0, h, Tono.mezcla(t.ledFondo, 0xff000000, 0.35f), Tono.mezcla(t.ledFondo, t.led, 0.14f), Shader.TileMode.CLAMP)); k.drawRoundRect(d, d, w - d, h - d, r, r, p); p.setShader(null);
-            p.setColor(t.led); p.setTypeface(android.graphics.Typeface.DEFAULT_BOLD); p.setTextSize(16 * d); k.drawText(corta(titulo, w - 2 * x), x, 26 * d, p);
-            p.setTypeface(android.graphics.Typeface.DEFAULT); p.setTextSize(13 * d); p.setColor(Tono.alfa(t.led, 190)); k.drawText(corta(detalle, w - 2 * x), x, 45 * d, p);
+            p.setColor(t.led); p.setTypeface(android.graphics.Typeface.DEFAULT_BOLD); p.setTextSize(16 * d); centrado(k, titulo, 26 * d, w, x);
+            p.setTypeface(android.graphics.Typeface.DEFAULT); p.setTextSize(13 * d); p.setColor(Tono.alfa(t.led, 190)); centrado(k, detalle, 45 * d, w, x);
             digitos(k, Cancion.tiempo(pos), x, h - 38 * d, 26 * d, t.led);
             p.reset(); p.setAntiAlias(true); p.setTextSize(12 * d); p.setTextAlign(Paint.Align.RIGHT); p.setColor(Tono.alfa(t.led, 190)); k.drawText(Cancion.tiempo(total), w - x, h - 28 * d, p); k.drawText(extra, w - x, h - 12 * d, p);
             Path v = new Path(); v.moveTo(4 * d, 4 * d); v.lineTo(w - 4 * d, 4 * d); v.quadTo(w / 2, h * 0.3f, 4 * d, h * 0.45f); v.close(); p.setColor(0x12ffffff); k.drawPath(v, p);

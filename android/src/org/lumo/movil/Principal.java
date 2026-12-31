@@ -63,6 +63,13 @@ public class Principal extends Activity implements Aplicacion.Oyente {
     private Vidrio.Caratula miniCara, cara;
     private Vidrio.Avance avance, miniAvance;
     private Vidrio.Pantalla led;
+    private Visual visual;
+    private final Analizador analizador = new Analizador();
+    private FrameLayout marcoVisual;
+    private LinearLayout filaArriba, filaVisual, controles;
+    private TextView nombreVisual;
+    private boolean ampliado;
+    private int barras; // apariencia normal de las barras del sistema
     private ListView lista;
     private LinearLayout acciones;
     private View completo;
@@ -87,8 +94,8 @@ public class Principal extends Activity implements Aplicacion.Oyente {
         else if (!app.cliente.emparejado()) emparejar();
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED && !app.ajustes.getBoolean("pidio", false)) { app.ajustes.edit().putBoolean("pidio", true).apply(); requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1); }
     }
-    @Override protected void onStart() { super.onStart(); visible = true; app.oyente = this; cambioReproduccion(); adaptador.notifyDataSetChanged(); app.principal.post(latido); }
-    @Override protected void onStop() { visible = false; if (app.oyente == this) app.oyente = null; app.principal.removeCallbacks(latido); super.onStop(); }
+    @Override protected void onStart() { super.onStart(); visible = true; app.oyente = this; cambioReproduccion(); adaptador.notifyDataSetChanged(); app.principal.post(latido); if (completo != null) mostrarVisual(false); }
+    @Override protected void onStop() { visible = false; if (app.oyente == this) app.oyente = null; app.principal.removeCallbacks(latido); if (visual != null) visual.setSuena(false); analizador.cerrar(); super.onStop(); }
 
     private TextView texto(String s, float tam, int color, boolean negrita) {
         TextView t = new TextView(this); t.setText(s); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, tam); t.setTextColor(color); if (negrita) t.setTypeface(Typeface.DEFAULT_BOLD); return t;
@@ -104,8 +111,8 @@ public class Principal extends Activity implements Aplicacion.Oyente {
         final Tono t = Tono.t;
         boolean claro = Tono.t == Tono.TODOS[1];
         getWindow().setStatusBarColor(t.alto); getWindow().setNavigationBarColor(t.bajo);
-        getWindow().getDecorView().setSystemUiVisibility(claro ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR : 0);
-        completo = null; caraDe = -1;
+        barras = claro ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR : 0; getWindow().getDecorView().setSystemUiVisibility(barras); ampliado = false;
+        completo = null; visual = null; caraDe = -1; analizador.cerrar();
         FrameLayout marco = new FrameLayout(this);
         raiz = caja(true); raiz.setBackground(new Vidrio.Fondo(t.alto, t.medio, t.bajo, 0, 0, false));
         cabecera = caja(false); cabecera.setPadding(px(6), px(4), px(6), px(4));
@@ -159,6 +166,7 @@ public class Principal extends Activity implements Aplicacion.Oyente {
     private void pestana(int i) { app.principal.removeCallbacks(busqueda); pila.clear(); pila.add(new Pantalla(i)); buscar.setText(""); buscar.setVisibility(View.GONE); mostrar(); }
     private void entrar(Pantalla p) { ver().y = lista.getFirstVisiblePosition(); esconderTeclado(); pila.add(p); mostrar(); }
     @Override public void onBackPressed() {
+        if (ampliado) { ampliar(false); return; }
         if (completo != null) { cerrarCompleto(); return; }
         if (buscar.getVisibility() == View.VISIBLE && pila.size() == 1) { alternarBusqueda(); return; }
         if (pila.size() > 1) { pila.remove(pila.size() - 1); mostrar(); return; }
@@ -383,8 +391,25 @@ public class Principal extends Activity implements Aplicacion.Oyente {
         b.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { cerrarCompleto(); } });
         q.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { cerrarCompleto(); if (ver().tipo != COLA) { Pantalla p = new Pantalla(COLA); p.titulo = "Cola de reproducción"; p.y = Math.max(0, Reproductor.indice - 2); entrar(p); } } });
         TextView tt = texto("En curso", 16, t.rotulo, true); tt.setGravity(Gravity.CENTER); c.addView(b, px(46), px(46)); c.addView(tt, new LinearLayout.LayoutParams(0, -2, 1)); c.addView(q, px(46), px(46)); l.addView(c, -1, -2);
-        LinearLayout cuerpo = caja(!ancho), con = caja(true); cara = new Vidrio.Caratula(this, true); caraDe = -1;
-        LinearLayout.LayoutParams lc = ancho ? new LinearLayout.LayoutParams(0, -1, 1) : new LinearLayout.LayoutParams(-1, 0, 1); lc.setMargins(px(12), px(12), px(12), px(8)); cuerpo.addView(cara, lc);
+        LinearLayout cuerpo = caja(!ancho), con = caja(true), izq = caja(true); filaArriba = c; controles = con; cara = new Vidrio.Caratula(this, true); caraDe = -1;
+        LinearLayout.LayoutParams lc = ancho ? new LinearLayout.LayoutParams(0, -1, 1) : new LinearLayout.LayoutParams(-1, 0, 1); cuerpo.addView(izq, lc);
+        visual = new Visual(this); visual.setFuente(analizador); marcoVisual = new FrameLayout(this); marcoVisual.addView(cara, -1, -1); marcoVisual.addView(visual, -1, -1); marcoVisual.setClickable(true); marcoVisual.setContentDescription("Visualización. Toca para ampliar; desliza para cambiar");
+        LinearLayout.LayoutParams lm = new LinearLayout.LayoutParams(-1, 0, 1); lm.setMargins(px(4), px(8), px(4), px(2)); izq.addView(marcoVisual, lm);
+        marcoVisual.setOnTouchListener(new View.OnTouchListener() {
+            private float x, y;
+            @Override public boolean onTouch(View v, android.view.MotionEvent e) {
+                if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) { x = e.getX(); y = e.getY(); }
+                else if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP) {
+                    float dx = e.getX() - x, dy = e.getY() - y;
+                    if (Math.abs(dx) > px(56) && Math.abs(dx) > Math.abs(dy)) cambiarVisual(dx < 0 ? 1 : -1); else if (Math.hypot(dx, dy) < px(14)) { v.performClick(); ampliar(!ampliado); }
+                }
+                return true;
+            }
+        });
+        filaVisual = caja(false); nombreVisual = texto("", 13, t.rotulo, true); nombreVisual.setGravity(Gravity.CENTER); nombreVisual.setPadding(0, px(10), 0, px(10)); nombreVisual.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { cambiarVisual(0); } });
+        Vidrio.Boton va = new Vidrio.Boton(this, Vidrio.ATRAS, false, "Visualización anterior"), vs = new Vidrio.Boton(this, Vidrio.ADELANTE, false, "Visualización siguiente"), vg = new Vidrio.Boton(this, Vidrio.AMPLIAR, false, "Pantalla completa");
+        va.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { cambiarVisual(-1); } }); vs.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { cambiarVisual(1); } }); vg.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { ampliar(true); } });
+        filaVisual.addView(new View(this), px(42), px(42)); filaVisual.addView(va, px(42), px(42)); filaVisual.addView(nombreVisual, new LinearLayout.LayoutParams(0, -2, 1)); filaVisual.addView(vs, px(42), px(42)); filaVisual.addView(vg, px(42), px(42)); izq.addView(filaVisual, -1, -2);
         led = new Vidrio.Pantalla(this); con.addView(led, -1, px(104));
         avance = new Vidrio.Avance(this, new Vidrio.Avance.Salto() { @Override public void a(float f) { saltar(f); } }); con.addView(avance, -1, px(48));
         LinearLayout k = caja(false); k.setGravity(Gravity.CENTER);
@@ -399,14 +424,63 @@ public class Principal extends Activity implements Aplicacion.Oyente {
         cuerpo.addView(con, ancho ? new LinearLayout.LayoutParams(0, -2, 1) : new LinearLayout.LayoutParams(-1, -2)); l.addView(cuerpo, new LinearLayout.LayoutParams(-1, 0, 1));
         completo = l; ((ViewGroup) raiz.getParent()).addView(l, -1, -1);
         l.setTranslationY(getResources().getDisplayMetrics().heightPixels); l.animate().translationY(0).setDuration(260).start();
+        mostrarVisual(false);
         cambioReproduccion();
     }
     private void cerrarCompleto() {
         final View v = completo; if (v == null) return;
+        if (ampliado) ampliar(false);
+        analizador.cerrar(); visual = null; marcoVisual = null; filaArriba = filaVisual = controles = null; nombreVisual = null;
         completo = null; led = null; avance = null; cara = null; bPlay = bAlea = bRep = null;
         v.animate().translationY(v.getHeight()).setDuration(200).withEndAction(new Runnable() { @Override public void run() { ViewGroup g = (ViewGroup) v.getParent(); if (g != null) g.removeView(v); } }).start();
     }
-    @Override public void onConfigurationChanged(android.content.res.Configuration c) { super.onConfigurationChanged(c); d = getResources().getDisplayMetrics().density; boolean abierto = completo != null; ver().y = lista.getFirstVisiblePosition(); construir(); cambioReproduccion(); if (abierto) abrirCompleto(); }
+    // ------------------------------------------------------------ visualizaciones
+
+    private boolean puedeAnalizar() { return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED; }
+    private void cambiarVisual(int d) {
+        int t = app.ajustes.getInt("visual", MotorVisual.BARRAS);
+        if (d != 0 && (t == MotorVisual.CARATULA || puedeAnalizar())) { t = (t + d + MotorVisual.CUANTOS) % MotorVisual.CUANTOS; app.ajustes.edit().putInt("visual", t).apply(); }
+        mostrarVisual(true);
+    }
+    private void mostrarVisual(boolean pedir) {
+        if (visual == null) return;
+        int t = Math.max(0, Math.min(MotorVisual.CUANTOS - 1, app.ajustes.getInt("visual", MotorVisual.BARRAS)));
+        boolean anima = t != MotorVisual.CARATULA, puede = puedeAnalizar();
+        nombreVisual.setText(anima && !puede ? "Activar animaciones" : MotorVisual.NOMBRES[t]);
+        if (anima && puede) analizador.abrir(Reproductor.sesionSonido); else analizador.cerrar();
+        visual.setVisibility(anima && puede ? View.VISIBLE : View.GONE); cara.setVisibility(anima && puede ? View.GONE : View.VISIBLE);
+        visual.setTipo(anima && puede ? t : MotorVisual.CARATULA);
+        if (anima && !puede && (pedir || !app.ajustes.getBoolean("pidioVisual", false))) pedirPermisoVisual();
+    }
+    private void pedirPermisoVisual() {
+        final boolean cerrado = app.ajustes.getBoolean("negoVisual", false) && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO);
+        app.ajustes.edit().putBoolean("pidioVisual", true).apply();
+        new AlertDialog.Builder(this).setTitle("Animaciones que siguen la música").setMessage("Para leer la música que suena, Android exige el permiso del micrófono. Lumo solo analiza lo que él mismo reproduce: no usa el micrófono, no graba y no envía nada." + (cerrado ? "\n\nEl permiso está negado. Actívalo en Permisos, dentro de los ajustes de la aplicación." : ""))
+            .setPositiveButton(cerrado ? "Abrir los ajustes" : "Continuar", new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface x, int i) {
+                if (!cerrado) { requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 2); return; }
+                try { startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", getPackageName(), null))); } catch (RuntimeException e) { Errores.anotar("Abrir ajustes", e); }
+            } }).setNegativeButton("Ahora no", null).show();
+    }
+    @Override public void onRequestPermissionsResult(int que, String[] p, int[] r) {
+        super.onRequestPermissionsResult(que, p, r);
+        if (que != 2 || r.length == 0) return;
+        if (r[0] != PackageManager.PERMISSION_GRANTED) { app.ajustes.edit().putBoolean("negoVisual", true).apply(); aviso("Sin ese permiso se muestra la carátula"); }
+        mostrarVisual(false); cambioReproduccion();
+    }
+    /** La visualización ocupa toda la pantalla; un toque o «atrás» la devuelve a su lugar. */
+    private void ampliar(boolean a) {
+        if (completo == null || a == ampliado) return;
+        ampliado = a;
+        int v = a ? View.GONE : View.VISIBLE; filaArriba.setVisibility(v); filaVisual.setVisibility(v); controles.setVisibility(v);
+        completo.setPadding(a ? 0 : px(14), a ? 0 : px(6), a ? 0 : px(14), a ? 0 : px(16));
+        View izq = (View) marcoVisual.getParent();
+        ((LinearLayout.LayoutParams) marcoVisual.getLayoutParams()).setMargins(a ? 0 : px(4), a ? 0 : px(8), a ? 0 : px(4), a ? 0 : px(2)); marcoVisual.requestLayout(); izq.requestLayout();
+        visual.setCompleta(a); marcoVisual.setKeepScreenOn(a);
+        android.view.WindowManager.LayoutParams w = getWindow().getAttributes(); w.layoutInDisplayCutoutMode = a ? android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES : android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT; getWindow().setAttributes(w);
+        getWindow().getDecorView().setSystemUiVisibility(a ? View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE : barras);
+    }
+
+    @Override public void onConfigurationChanged(android.content.res.Configuration c) { super.onConfigurationChanged(c); d = getResources().getDisplayMetrics().density; boolean abierto = completo != null, grande = ampliado; ver().y = lista.getFirstVisiblePosition(); construir(); cambioReproduccion(); if (abierto) { abrirCompleto(); if (grande) ampliar(true); } }
 
     private void saltar(float f) { if (Reproductor.yo != null) Reproductor.yo.saltar((long) (f * Reproductor.duracion())); }
     private void tiempo() {
@@ -426,6 +500,7 @@ public class Principal extends Activity implements Aplicacion.Oyente {
         if (completo != null) {
             boolean local = app.base.estado(c.id) == Base.LISTA;
             led.textos(c.titulo, c.artista + " · " + c.album, Reproductor.cargando() ? "Cargando…" : local ? "En este celular" : app.liviana() ? "Desde el computador, liviana" : "Desde el computador, original");
+            led.mover(s); visual.setPista(c.titulo, c.artista + " · " + c.album); visual.setSuena(s && !Reproductor.cargando());
             bPlay.poner(s ? Vidrio.PAUSA : Vidrio.PLAY, true, s ? "Pausar" : "Reproducir"); bAlea.poner(Vidrio.ALEATORIO, Reproductor.aleatorio, null); bRep.poner(Reproductor.repetir == Reproductor.UNA ? Vidrio.REPETIR_UNA : Vidrio.REPETIR, Reproductor.repetir != Reproductor.NADA, null);
         }
         if (caraDe != c.id) {

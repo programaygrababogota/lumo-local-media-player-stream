@@ -4,6 +4,8 @@ Reproductor de música para Linux con estética de los años 2000, ecualizador, 
 
 ![Lumo con cuatro de sus pieles: visualizaciones, álbumes y ecualizador](capturas/lumo.jpg)
 
+![Lumo Móvil: visualizaciones en la pantalla «En curso» y a pantalla completa](capturas/lumo-movil.jpg)
+
 - Cinco pieles, seis visualizaciones animadas y modo compacto.
 - Ecualizador de diez bandas con preajustes y limitador.
 - Salida estéreo, 5.1 y 7.1, con expansión de estéreo a ocho parlantes y prueba de cada uno.
@@ -44,6 +46,7 @@ El dispositivo debe tener activo el perfil 7.1 en la configuración de sonido de
       sudo ufw allow 4747/tcp && sudo ufw allow 4748/udp
 
 - Fuera de la casa: instala Tailscale en ambos equipos con la misma cuenta. No abras puertos en el módem: el tráfico de Lumo no va cifrado por sí mismo y por eso rechaza conexiones de internet abierta.
+- En la pantalla «En curso» del celular están las mismas visualizaciones: desliza para cambiarlas y toca para ampliarlas. Android pide para eso el permiso del micrófono, porque lo exige para leer la música que suena; Lumo no usa el micrófono, y sin el permiso muestra la carátula.
 - Las descargas quedan en `Music/Lumo/Artista/Álbum`, a la vista de cualquier reproductor.
 
 ## Atajos

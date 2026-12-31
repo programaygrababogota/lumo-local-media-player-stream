@@ -36,6 +36,7 @@ public class Reproductor extends Service implements AudioManager.OnAudioFocusCha
     static List<Cancion> ordenOriginal;
     static int indice = -1, repetir = NADA;
     static boolean aleatorio;
+    static int sesionSonido; // la misma para todas las canciones: así las animaciones siguen al encadenar
 
     private MediaPlayer mp, siguiente;
     private int indiceSiguiente = -1;
@@ -100,6 +101,7 @@ public class Reproductor extends Service implements AudioManager.OnAudioFocusCha
         yo = this;
         audio = getSystemService(AudioManager.class);
         foco = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(atributos()).setOnAudioFocusChangeListener(this).build();
+        if (sesionSonido <= 0) sesionSonido = Math.max(0, audio.generateAudioSessionId());
         sesion = new MediaSession(this, "Lumo");
         sesion.setSessionActivity(PendingIntent.getActivity(this, 0, new Intent(this, Principal.class), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
         sesion.setCallback(new MediaSession.Callback() {
@@ -155,6 +157,7 @@ public class Reproductor extends Service implements AudioManager.OnAudioFocusCha
     /** Resuelve de dónde sale el audio: la copia descargada o el computador. */
     private void abrir(final Cancion c, final MediaPlayer m, final long mio, final Runnable preparado, final Runnable fallo) {
         final Cancion local = Aplicacion.yo.base.descargada(c.id);
+        try { if (sesionSonido > 0) m.setAudioSessionId(sesionSonido); } catch (RuntimeException e) { Errores.anotar("Sesión de sonido", e); }
         m.setAudioAttributes(atributos());
         m.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
         Aplicacion.yo.ejecutar(new Aplicacion.Tarea<Uri>() {
