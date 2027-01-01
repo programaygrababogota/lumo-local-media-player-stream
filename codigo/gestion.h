@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Páginas que modifican archivos: duplicados y organizar. Todo borrado pasa por la confirmación.
+#pragma once
+#include "paginas.h"
+#include <QListWidget>
+#include <QProgressBar>
+
+// Muestra qué se va a borrar y cómo; devuelve verdadero si el usuario aceptó y el borrado empezó.
+bool confirmarBorrado(QWidget *padre, Controlador *c, const QVector<qint64> &ids, const QHash<qint64, qint64> &reemplazos = {}, const QString &nota = {});
+
+// Ficha de una de las dos copias comparadas
+class TarjetaCopia : public QWidget {
+    Q_OBJECT
+public:
+    TarjetaCopia(Controlador *c, QWidget *p);
+    void setCopia(const Copia *a, const Copia *otra, GrupoDuplicado::Clase k, const QString &medalla);
+protected:
+    void paintEvent(QPaintEvent *) override;
+private:
+    struct Dato { QString texto; bool mejor; };
+    Controlador *m_c;
+    Copia m_a;
+    QVector<Dato> m_d;
+    QString m_medalla;
+    bool m_hay = false;
+};
+
+// Las dos copias, canción por canción, en la misma fila
+class ModeloComparacion : public QAbstractTableModel {
+    Q_OBJECT
+public:
+    enum { Num, TituloA, DatosA, TituloB, DatosB, Columnas };
+    explicit ModeloComparacion(QObject *p) : QAbstractTableModel(p) {}
+    void poner(const QVector<Pista> &a, const QVector<Pista> &b);
+    int rowCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : int(m_f.size()); }
+    int columnCount(const QModelIndex & = {}) const override { return Columnas; }
+    QVariant data(const QModelIndex &i, int rol) const override;
+    QVariant headerData(int s, Qt::Orientation o, int rol) const override;
+    qint64 idEn(const QModelIndex &i) const { return !i.isValid() ? 0 : i.column() >= TituloB ? m_f[i.row()].second.id : m_f[i.row()].first.id; }
+    qint64 pareja(const QModelIndex &i) const { return !i.isValid() ? 0 : i.column() >= TituloB ? m_f[i.row()].first.id : m_f[i.row()].second.id; }
+private:
+    QVector<QPair<Pista, Pista>> m_f;
+};
+
+class PaginaDuplicados : public Pagina {
+    Q_OBJECT
+public:
+    PaginaDuplicados(Controlador *c, QWidget *p);
+    void refrescar() override;
+protected:
+    void resizeEvent(QResizeEvent *e) override;
+private:
+    const QVector<GrupoDuplicado> &grupos() const;
+    const GrupoDuplicado *actual() const;
+    void llenar();
+    void mostrar();
+    void borrarCopia(bool izquierda);
+    void borrarMarcados();
+    QHash<qint64, qint64> parejas(const Copia &fuera, const Copia &queda) const;
+    void contarMarcados();
+    void rotularBotones();
+    int m_clase = 0;
+    std::array<QPushButton *, 3> m_tabs{};
+    QCheckBox *m_versiones, *m_otros, *m_conservar;
+    QListWidget *m_l;
+    QComboBox *m_cual;
+    QLabel *m_estado, *m_aviso, *m_vacio;
+    QPushButton *m_seguros, *m_masivo, *m_no, *m_borrarA, *m_borrarB, *m_oirA, *m_oirB, *m_verA, *m_verB;
+    TarjetaCopia *m_ta, *m_tb;
+    QTableView *m_t;
+    ModeloComparacion *m_m;
+    QWidget *m_cuerpo;
+    QString m_firma;
+    QSet<QString> m_marcados;
+    bool m_llenando = false;
+};
+
+class ModeloPlan : public QAbstractTableModel {
+    Q_OBJECT
+public:
+    explicit ModeloPlan(QObject *p) : QAbstractTableModel(p) {}
+    void poner(const QVector<FilaPlan> &f, const QString &raiz) { beginResetModel(); m_f = f; m_raiz = raiz + '/'; endResetModel(); }
+    int rowCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : int(m_f.size()); }
+    int columnCount(const QModelIndex & = {}) const override { return 3; }
+    QVariant data(const QModelIndex &i, int rol) const override;
+    QVariant headerData(int s, Qt::Orientation o, int rol) const override;
+private:
+    QVector<FilaPlan> m_f;
+    QString m_raiz;
+};
+
+class PaginaOrganizar : public Pagina {
+    Q_OBJECT
+public:
+    PaginaOrganizar(Controlador *c, QWidget *p);
+    void refrescar() override;
+private:
+    OpcionesOrganizar opciones() const;
+    void estado(bool trabajando, const QString &t);
+    QComboBox *m_carpeta;
+    QCheckBox *m_car, *m_eti, *m_man, *m_vac;
+    QPushButton *m_ver, *m_apl, *m_des, *m_parar;
+    QProgressBar *m_barra;
+    QLabel *m_est;
+    QTableView *m_t;
+    ModeloPlan *m_m;
+    bool m_listo = false;
+};

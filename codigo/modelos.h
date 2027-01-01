@@ -7,11 +7,13 @@
 #include <QStyledItemDelegate>
 #include <QThreadPool>
 #include <QTimer>
+#include <functional>
 #include <random>
 
 class ModeloPistas : public QAbstractTableModel {
     Q_OBJECT
 public:
+    static const QSet<qint64> *repetidas; // posibles duplicados por resaltar
     enum Columna { Numero, Titulo, Artista, Album, Duracion, Anio, Formato, Columnas };
     ModeloPistas(Biblioteca *b, QObject *padre) : QAbstractTableModel(padre), m_b(b) {}
     void setIds(const QVector<qint64> &ids);
@@ -47,6 +49,7 @@ public:
     void agregar(const QVector<qint64> &ids) { insertar(int(m_ids.size()), ids); }
     void despues(const QVector<qint64> &ids);
     void quitar(QVector<int> filas);
+    void cambiarIds(const QHash<qint64, qint64> &nuevos);
     void vaciar();
     void revolver();
     int actual() const { return int(m_fichas.indexOf(m_actual)); }
@@ -90,6 +93,7 @@ class ModeloGrupos : public QAbstractListModel {
     Q_OBJECT
 public:
     using QAbstractListModel::QAbstractListModel;
+    void setRepetido(std::function<bool(const Grupo &)> f) { m_rep = std::move(f); }
     void setGrupos(const QVector<Grupo> &g) { beginResetModel(); m_g = g; endResetModel(); }
     const Grupo &grupo(int f) const { return m_g[f]; }
     const QVector<Grupo> &grupos() const { return m_g; }
@@ -97,6 +101,7 @@ public:
     QVariant data(const QModelIndex &i, int rol) const override;
 private:
     QVector<Grupo> m_g;
+    std::function<bool(const Grupo &)> m_rep;
 };
 
 // Carga carátulas en segundo plano, con memoria limitada.

@@ -12,6 +12,10 @@
 #include <QStackedWidget>
 #include <QTableView>
 
+QLabel *rotulo(const QString &t, const char *clase, QWidget *p);
+QPushButton *boton(const QString &t, QWidget *p);
+bool preguntar(QWidget *padre, const QString &titulo, const QString &texto, const QString &aceptar); // «Cancelar» es lo predeterminado
+
 class Pagina : public QWidget {
     Q_OBJECT
 public:

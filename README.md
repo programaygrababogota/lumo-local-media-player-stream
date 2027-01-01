@@ -4,12 +4,16 @@ Reproductor de música para Linux con estética de los años 2000, ecualizador, 
 
 ![Lumo con cuatro de sus pieles: visualizaciones, álbumes y ecualizador](capturas/lumo.jpg)
 
-![Lumo Móvil: visualizaciones en la pantalla «En curso» y a pantalla completa](capturas/lumo-movil.jpg)
+![Página «Duplicados»: dos copias de un álbum comparadas canción por canción](capturas/duplicados.jpg)
+
+![Lumo Móvil con las pieles Océano, Obsidiana, Mandarina y Uva](capturas/lumo-movil.jpg)
 
 - Cinco pieles, seis visualizaciones animadas y modo compacto.
 - Ecualizador de diez bandas con preajustes y limitador.
 - Salida estéreo, 5.1 y 7.1, con expansión de estéreo a ocho parlantes y prueba de cada uno.
 - Canciones encadenadas sin pausa.
+- Encuentra canciones, álbumes y artistas repetidos, y los compara lado a lado.
+- Organiza los archivos en carpetas con [Ganizor](https://github.com/programaygrababogota/music-organizer-ganizor), y puede deshacerlo.
 - Búsqueda rápida, incluso con más de cien mil canciones.
 - Integración con las teclas multimedia y con Plasma.
 
@@ -24,9 +28,32 @@ Si una actualización grande de FFmpeg o de Qt impide abrirlo, ejecuta de nuevo 
 
 ## Primeros pasos
 
-1. En **Ajustes**, agrega tu carpeta de música. Lumo solo lee los archivos: nunca los mueve, cambia ni borra.
+1. En **Ajustes**, agrega tu carpeta de música. Lumo no mueve, cambia ni borra ningún archivo por su cuenta: eso solo pasa cuando lo pides y confirmas en «Borrar del disco», «Duplicados» u «Organizar».
 2. En **Sonido** están el ecualizador, el dispositivo de salida y los canales.
 3. En **Mi celular**, activa «Compartir» y genera un código.
+
+## Borrar canciones
+
+Clic derecho sobre canciones, un artista, un género o un álbum y **Borrar del disco…** (o Mayús + Supr en una lista de canciones). Antes de borrar se muestra la lista completa de archivos. Lo normal es que vayan a la papelera; también se puede borrar para siempre.
+
+- Si un archivo cambió desde la última exploración, no se borra.
+- Una carpeta que queda sin música se retira con su carátula. Si tiene cualquier otra cosa, se respeta.
+- Un celular emparejado borra su copia la próxima vez que se conecte.
+
+## Duplicados
+
+Lumo compara la biblioteca en segundo plano y marca lo repetido en las listas. La página **Duplicados** muestra las copias lado a lado para escucharlas, ver sus carpetas y borrar la que sobre.
+
+- Compara artista, título, álbum y duración, sin tener en cuenta mayúsculas, tildes ni signos.
+- Las versiones en vivo, acústicas, remezclas, demos y similares no se tratan como repeticiones, salvo que actives esa opción. Aun así, una versión en vivo solo se compara con otra igual.
+- Recomienda conservar la edición más completa (especial, extendida, de lujo), luego la que tiene más canciones y luego la de mejor sonido. Avisa si la otra copia tiene algo que la recomendada no.
+- **Marcar los seguros** elige los grupos en los que la copia recomendada contiene todo lo demás con calidad igual o similar, para borrar lo sobrante de una vez. Las canciones que solo existan en la copia sobrante se conservan.
+
+Los duplicados se detectan por sus etiquetas: revisa la comparación antes de borrar.
+
+## Organizar
+
+La página **Organizar** usa Ganizor para ordenar los archivos en `Artista / Álbum (Año) / 01 - Canción`. La vista previa muestra cada cambio sin mover nada, y «Deshacer la última vez» devuelve todo a su lugar. Las canciones conservan su puesto en las listas, en la cola y en el celular.
 
 ## Sonido 7.1
 
@@ -47,6 +74,9 @@ El dispositivo debe tener activo el perfil 7.1 en la configuración de sonido de
 
 - Fuera de la casa: instala Tailscale en ambos equipos con la misma cuenta. No abras puertos en el módem: el tráfico de Lumo no va cifrado por sí mismo y por eso rechaza conexiones de internet abierta.
 - En la pantalla «En curso» del celular están las mismas visualizaciones: desliza para cambiarlas y toca para ampliarlas. Android pide para eso el permiso del micrófono, porque lo exige para leer la música que suena; Lumo no usa el micrófono, y sin el permiso muestra la carátula.
+- Tiene las mismas cinco pieles del computador. Se cambian en el menú, en «Piel».
+- **Ahorro de batería**, en el menú, apaga todas las animaciones: siempre, o solo cuando el celular active su propio ahorro de batería. Lo segundo viene activado.
+- Lo que borres desde Lumo en el computador también se borra de las descargas del celular cuando abres la aplicación y se conecta. Si borraste una copia repetida que tenías en el celular, te ofrece descargar la que conservaste. Se puede desactivar en el menú. Lo que borres por fuera de Lumo, por ejemplo con Dolphin, no se borra del celular.
 - Las descargas quedan en `Music/Lumo/Artista/Álbum`, a la vista de cualquier reproductor.
 
 ## Atajos
@@ -60,11 +90,13 @@ El dispositivo debe tener activo el perfil 7.1 en la configuración de sonido de
 | Ctrl + F | Buscar |
 | Ctrl + M | Modo compacto |
 | F11 | Visualización a pantalla completa |
+| Mayús + Supr | Borrar del disco las canciones seleccionadas |
 
 ## En la terminal
 
     lumo --diagnostico            revisa sonido, decodificadores, biblioteca y red
     lumo --verificar CARPETA      lee completos los archivos e informa los dañados
+    lumo --duplicados             muestra lo que parece repetido, sin borrar nada
     lumo --servidor               comparte la música sin abrir la ventana
 
 El registro de errores está en `~/.local/state/lumo/registro.txt`.
@@ -73,6 +105,8 @@ El registro de errores está en `~/.local/state/lumo/registro.txt`.
 
     cmake -B compilacion -DLUMO_PRUEBAS=ON -DLUMO_SANITIZAR=ON && cmake --build compilacion
     ./compilacion/pruebas_nucleo CARPETA_CON_ARCHIVOS_DE_PRUEBA
+
+Cierra cualquier otro programa que esté sonando: las pruebas del motor escuchan la salida de sonido.
 
 La aplicación de Android se compila con `android/compilar.sh`, que indica lo que necesita. Si no encuentra una llave de firma, crea una nueva en `android/firma.jks`. Una aplicación firmada con otra llave no puede actualizar a la que ya está instalada: hay que desinstalar la anterior primero.
 
@@ -83,4 +117,4 @@ La aplicación de Android se compila con `android/compilar.sh`, que indica lo qu
 
 ## Licencia
 
-Licencia Pública General de GNU, versión 3 o posterior (GNU General Public License, GPL). El texto completo está en [LICENSE](LICENSE). Usa Qt y las bibliotecas de FFmpeg y PulseAudio, cada una con su propia licencia.
+Licencia Pública General de GNU, versión 3 o posterior (GNU General Public License, GPL). El texto completo está en [LICENSE](LICENSE). El organizador de la carpeta [ganizor](ganizor) tiene licencia MIT ([texto](ganizor/LICENSE)) y necesita TagLib 2 o posterior; sin esa biblioteca, Lumo se compila sin la página «Organizar» activa. Usa Qt y las bibliotecas de FFmpeg y PulseAudio, cada una con su propia licencia.

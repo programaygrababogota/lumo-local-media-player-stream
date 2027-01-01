@@ -5,6 +5,7 @@
 /pkg/
 *.pkg.tar*
 /android/salida/
+/android/*.apk
 *.idsig
 # Llaves de firma: nunca se publican
 *.jks

@@ -39,6 +39,10 @@ public class PruebaCliente {
             // una dirección muerta delante no impide conectar
             JSONObject perfil = new JSONObject(c.guardar()); JSONArray d = new JSONArray().put(new JSONObject().put("direccion", "192.0.2.77")); for (int i = 0; i < perfil.getJSONArray("direcciones").length(); i++) d.put(perfil.getJSONArray("direcciones").get(i)); perfil.put("direcciones", d);
             Cliente c3 = new Cliente(); c3.cargar(perfil.toString()); long t0 = System.currentTimeMillis(); c3.consultar("/api/estado"); ok(System.currentTimeMillis() - t0 < 1500, "elige la dirección que responde en " + (System.currentTimeMillis() - t0) + " ms");
+            JSONObject bo = c.borradas(0); JSONArray lb = bo.getJSONArray("borradas");
+            ok(bo.getString("biblioteca").length() == 32 && bo.getString("biblioteca").equals(est.getString("biblioteca")) && (lb.length() == 0 || bo.getLong("ultimo") == lb.getJSONObject(lb.length() - 1).getLong("n")), "lista de canciones borradas: " + lb.length() + (lb.length() == 0 ? "" : ", la primera " + lb.getJSONObject(0)));
+            ok(c.borradas(bo.getLong("ultimo")).getJSONArray("borradas").length() == 0, "después de la última no hay nada nuevo");
+            e = falla(() -> intruso.consultar("/api/borradas?desde=0")); ok(e != null && e.codigo == 401, "sin emparejar no se ve lo borrado");
             List<Cancion> todas = c.canciones("buscar="); ok(todas.size() == est.getInt("canciones"), "catálogo completo: " + todas.size());
             JSONArray ar = c.consultar("/api/artistas?cuantos=500").getJSONArray("artistas"); ok(ar.length() > 0, "artistas: " + ar.length());
             String n0 = ar.getJSONObject(0).getString("nombre"); ok(c.canciones("artista=" + Cliente.codificar(n0)).size() == ar.getJSONObject(0).getInt("cantidad"), "canciones de «" + n0 + "»");
@@ -58,7 +62,7 @@ public class PruebaCliente {
                 }
             }
             ok(true, "descargadas " + todas.size() + ": " + tipos);
-            Cancion x = todas.get(0); HttpURLConnection li = c.abrir(c.urlAudio(x.id, true), 0); byte[] lb = Cliente.leerTodo(li.getInputStream(), 1 << 28); try (FileOutputStream o = new FileOutputStream("/tmp/bajadas/liviana.opus")) { o.write(lb); } ok(new String(lb, 0, 4).equals("OggS"), "versión liviana: " + lb.length / 1024 + " kibibytes");
+            Cancion x = todas.get(0); HttpURLConnection li = c.abrir(c.urlAudio(x.id, true), 0); byte[] lv = Cliente.leerTodo(li.getInputStream(), 1 << 28); try (FileOutputStream o = new FileOutputStream("/tmp/bajadas/liviana.opus")) { o.write(lv); } ok(new String(lv, 0, 4).equals("OggS"), "versión liviana: " + lv.length / 1024 + " kibibytes");
             try { byte[] im = Cliente.leerTodo(c.abrir(c.urlCaratula(x.id), 0).getInputStream(), 1 << 24); ok(im[0] == (byte) 0xFF && im[1] == (byte) 0xD8, "carátula"); } catch (ErrorRed z) { ok(z.codigo == 404, "sin carátula: " + z.getMessage()); }
             e = falla(() -> c.abrir(c.urlAudio(99999999, false), 0)); ok(e != null && e.codigo == 404, "canción inexistente: " + e.getMessage());
             // simultáneas

@@ -63,7 +63,10 @@ public class Principal extends Activity implements Aplicacion.Oyente {
     private Vidrio.Caratula miniCara, cara;
     private Vidrio.Avance avance, miniAvance;
     private Vidrio.Pantalla led;
-    private Visual visual;
+    private Visual visual, miniVisual;
+    private Globo globo;
+    private Vidrio.Cuerpo cuerpo, cuerpoCompleto;
+    private android.content.BroadcastReceiver energia;
     private final Analizador analizador = new Analizador();
     private FrameLayout marcoVisual;
     private LinearLayout filaArriba, filaVisual, controles;
@@ -77,7 +80,7 @@ public class Principal extends Activity implements Aplicacion.Oyente {
     private float d;
     private boolean visible;
     private long caraDe = -1;
-    private final Runnable latido = new Runnable() { @Override public void run() { if (!visible) return; tiempo(); app.principal.postDelayed(this, 500); } };
+    private final Runnable latido = new Runnable() { @Override public void run() { if (!visible) return; tiempo(); app.sincronizar(false); app.principal.postDelayed(this, app.enAhorro() ? 1000 : 500); } };
     private final Runnable busqueda = new Runnable() { @Override public void run() { Pantalla p = ver(); String t = buscar.getText().toString().trim(); if (!t.equals(p.buscar)) { p.buscar = t; recargar(); } } };
 
     private int px(float v) { return Math.round(v * d); }
@@ -94,8 +97,15 @@ public class Principal extends Activity implements Aplicacion.Oyente {
         else if (!app.cliente.emparejado()) emparejar();
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED && !app.ajustes.getBoolean("pidio", false)) { app.ajustes.edit().putBoolean("pidio", true).apply(); requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1); }
     }
-    @Override protected void onStart() { super.onStart(); visible = true; app.oyente = this; cambioReproduccion(); adaptador.notifyDataSetChanged(); app.principal.post(latido); if (completo != null) mostrarVisual(false); }
-    @Override protected void onStop() { visible = false; if (app.oyente == this) app.oyente = null; app.principal.removeCallbacks(latido); if (visual != null) visual.setSuena(false); analizador.cerrar(); super.onStop(); }
+    @Override protected void onStart() {
+        super.onStart(); visible = true; app.oyente = this;
+        energia = new android.content.BroadcastReceiver() { @Override public void onReceive(android.content.Context c, Intent i) { aplicarAhorro(); } };
+        registerReceiver(energia, new android.content.IntentFilter(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED));
+        Vidrio.quieto = app.enAhorro();
+        app.sincronizar(true); ofrecerReemplazos();
+        cambioReproduccion(); adaptador.notifyDataSetChanged(); app.principal.post(latido); if (completo != null) mostrarVisual(false);
+    }
+    @Override protected void onStop() { visible = false; if (energia != null) { unregisterReceiver(energia); energia = null; } if (miniVisual != null) miniVisual.setSuena(false); if (app.oyente == this) app.oyente = null; app.principal.removeCallbacks(latido); if (visual != null) visual.setSuena(false); analizador.cerrar(); super.onStop(); }
 
     private TextView texto(String s, float tam, int color, boolean negrita) {
         TextView t = new TextView(this); t.setText(s); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, tam); t.setTextColor(color); if (negrita) t.setTypeface(Typeface.DEFAULT_BOLD); return t;
@@ -104,17 +114,18 @@ public class Principal extends Activity implements Aplicacion.Oyente {
     private LinearLayout caja(boolean vertical) { LinearLayout l = new LinearLayout(this); l.setOrientation(vertical ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL); if (!vertical) l.setGravity(Gravity.CENTER_VERTICAL); return l; }
     private Button boton(String s, View.OnClickListener c) {
         Button b = new Button(this); b.setText(s); b.setAllCaps(false); b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13); b.setTextColor(0xffffffff); b.setMinHeight(px(40)); b.setMinimumHeight(px(40)); b.setMinWidth(0); b.setMinimumWidth(0); b.setPadding(px(16), 0, px(16), 0); b.setStateListAnimator(null);
-        Tono t = Tono.t; b.setBackground(new Vidrio.Fondo(Tono.mezcla(t.acento, 0xffffffff, 0.2f), t.acento, Tono.mezcla(t.acento, 0xff000000, 0.25f), t.borde, px(20), true)); b.setOnClickListener(c); return b;
+        b.setBackground(new Vidrio.Pildora(Tono.t.acento, d)); b.setOnClickListener(c); return b;
     }
 
     private void construir() {
         final Tono t = Tono.t;
-        boolean claro = Tono.t == Tono.TODOS[1];
+        boolean claro = t.claro();
         getWindow().setStatusBarColor(t.alto); getWindow().setNavigationBarColor(t.bajo);
         barras = claro ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR : 0; getWindow().getDecorView().setSystemUiVisibility(barras); ampliado = false;
         completo = null; visual = null; caraDe = -1; analizador.cerrar();
         FrameLayout marco = new FrameLayout(this);
-        raiz = caja(true); raiz.setBackground(new Vidrio.Fondo(t.alto, t.medio, t.bajo, 0, 0, false));
+        raiz = caja(true); cuerpo = new Vidrio.Cuerpo(d, px(52)); raiz.setBackground(cuerpo);
+        raiz.addOnLayoutChangeListener(new View.OnLayoutChangeListener() { @Override public void onLayoutChange(View v, int a, int b, int c, int e, int f, int g, int h, int i) { ubicarCubierta(); } });
         cabecera = caja(false); cabecera.setPadding(px(6), px(4), px(6), px(4));
         atras = new Vidrio.Boton(this, Vidrio.ATRAS, false, "Volver"); atras.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { onBackPressed(); } });
         titulo = unaLinea(19, t.rotulo, true);
@@ -134,7 +145,7 @@ public class Principal extends Activity implements Aplicacion.Oyente {
         }
         raiz.addView(hs, -1, -2);
 
-        LinearLayout panel = caja(true); panel.setBackground(new Vidrio.Fondo(Tono.mezcla(t.panel, 0xff000000, 0.2f), t.panel, t.panelAlto, t.borde, px(12), false)); panel.setPadding(px(2), px(4), px(2), px(2));
+        LinearLayout panel = caja(true); panel.setBackground(new Vidrio.Hueco(d)); panel.setPadding(px(4), px(t.silueta == 0 ? 5 : 9), px(4), px(4));
         acciones = caja(false); acciones.setPadding(px(10), px(6), px(10), px(8)); panel.addView(acciones, -1, -2);
         centro = new FrameLayout(this);
         lista = new ListView(this); lista.setDivider(null); lista.setCacheColorHint(0); lista.setVerticalScrollBarEnabled(true); lista.setClipToPadding(false); lista.setPadding(0, 0, 0, px(8)); adaptador = new Adaptador(); lista.setAdapter(adaptador);
@@ -151,25 +162,38 @@ public class Principal extends Activity implements Aplicacion.Oyente {
         miniAvance = new Vidrio.Avance(this, new Vidrio.Avance.Salto() { @Override public void a(float f) { saltar(f); } }); mini.addView(miniAvance, -1, px(26));
         LinearLayout f = caja(false); f.setPadding(px(10), 0, px(6), px(6)); miniCara = new Vidrio.Caratula(this, false); f.addView(miniCara, px(48), px(48));
         LinearLayout tx = caja(true); tx.setPadding(px(10), 0, px(6), 0); miniTitulo = unaLinea(15, t.rotulo, true); miniDetalle = unaLinea(12, Tono.alfa(t.rotulo, 190), false); tx.addView(miniTitulo); tx.addView(miniDetalle); f.addView(tx, new LinearLayout.LayoutParams(0, -2, 1));
+        miniVisual = new Visual(this); miniVisual.setSencillo(); miniVisual.setTipo(MotorVisual.BARRAS); miniVisual.setFuente(analizador); miniVisual.setVisibility(View.GONE); miniVisual.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); f.addView(miniVisual, px(58), px(34));
         miniPlay = new Vidrio.Boton(this, Vidrio.PLAY, true, "Reproducir"); miniPlay.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { Reproductor.orden(Principal.this, "alternar"); } }); f.addView(miniPlay, px(62), px(62));
         Vidrio.Boton sig = new Vidrio.Boton(this, Vidrio.SIGUIENTE, false, "Siguiente"); sig.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { Reproductor.orden(Principal.this, "siguiente"); } }); f.addView(sig, px(48), px(48));
         f.setClickable(true); f.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { abrirCompleto(); } });
         mini.addView(f, -1, -2); raiz.addView(mini, -1, -2);
         marco.addView(raiz, -1, -1);
+        globo = new Globo(this); FrameLayout.LayoutParams lg = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL); lg.setMargins(px(24), 0, px(24), px(112)); marco.addView(globo, lg);
         setContentView(marco);
         mostrar();
+    }
+
+    /** La cubierta de abajo sube en curva alrededor del botón de reproducir, como en el computador. */
+    private void ubicarCubierta() {
+        if (mini.getVisibility() != View.VISIBLE || mini.getHeight() == 0) cuerpo.cubierta(0, 0, 0, 0, 0, 0);
+        else { View f = (View) miniPlay.getParent(); float r = miniPlay.getWidth() * 0.4f; cuerpo.cubierta(mini.getTop() + miniAvance.getBottom() - px(4), f.getLeft() + miniPlay.getLeft() + miniPlay.getWidth() / 2f, mini.getTop() + f.getTop() + miniPlay.getTop() + miniPlay.getHeight() / 2f, r, px(26), px(64)); }
+    }
+    private void animarEntrada(boolean adelante) {
+        if (Vidrio.quieto) return;
+        centro.animate().cancel(); centro.setTranslationX(px(adelante ? 48 : -48)); centro.setAlpha(0.2f); centro.animate().translationX(0).alpha(1).setDuration(190).start();
     }
 
     // ------------------------------------------------------------ navegación
 
     private Pantalla ver() { return pila.get(pila.size() - 1); }
-    private void pestana(int i) { app.principal.removeCallbacks(busqueda); pila.clear(); pila.add(new Pantalla(i)); buscar.setText(""); buscar.setVisibility(View.GONE); mostrar(); }
-    private void entrar(Pantalla p) { ver().y = lista.getFirstVisiblePosition(); esconderTeclado(); pila.add(p); mostrar(); }
+    private void pestana(int i) { app.principal.removeCallbacks(busqueda); pila.clear(); boolean d = ver1 <= i; ver1 = i; pila.add(new Pantalla(i)); buscar.setText(""); buscar.setVisibility(View.GONE); mostrar(); animarEntrada(d); }
+    private int ver1;
+    private void entrar(Pantalla p) { ver().y = lista.getFirstVisiblePosition(); esconderTeclado(); pila.add(p); mostrar(); animarEntrada(true); }
     @Override public void onBackPressed() {
         if (ampliado) { ampliar(false); return; }
         if (completo != null) { cerrarCompleto(); return; }
         if (buscar.getVisibility() == View.VISIBLE && pila.size() == 1) { alternarBusqueda(); return; }
-        if (pila.size() > 1) { pila.remove(pila.size() - 1); mostrar(); return; }
+        if (pila.size() > 1) { pila.remove(pila.size() - 1); mostrar(); animarEntrada(false); return; }
         if (ver().tipo != ARTISTAS && app.cliente.emparejado()) { pestana(ARTISTAS); return; }
         moveTaskToBack(true);
     }
@@ -189,7 +213,7 @@ public class Principal extends Activity implements Aplicacion.Oyente {
         atras.setVisibility(dentro ? View.VISIBLE : View.GONE);
         titulo.setPadding(dentro ? 0 : px(10), 0, 0, 0); titulo.setText(dentro ? p.titulo : "Lumo Móvil"); titulo.setVisibility(busca ? View.GONE : View.VISIBLE); if (dentro) buscar.setVisibility(View.GONE);
         ((View) pestanas.getParent()).setVisibility(dentro ? View.GONE : View.VISIBLE);
-        for (int i = 0; i < pestanas.getChildCount(); i++) { TextView x = (TextView) pestanas.getChildAt(i); boolean a = i == p.tipo; x.setBackground(a ? new Vidrio.Fondo(Tono.mezcla(t.acento, 0xffffffff, 0.3f), t.acento, Tono.mezcla(t.acento, 0xff000000, 0.2f), t.borde, px(18), true) : null); x.setTextColor(a ? 0xffffffff : t.rotulo); }
+        for (int i = 0; i < pestanas.getChildCount(); i++) { TextView x = (TextView) pestanas.getChildAt(i); boolean a = i == p.tipo; x.setBackground(a ? new Vidrio.Pildora(t.acento, d) : null); x.setPadding(px(15), px(9), px(15), px(9)); x.setTextColor(a ? 0xffffffff : t.rotulo); }
         if (p.tipo == DESCARGAS || p.tipo == COLA) { p.total = -1; p.filas.clear(); }
         adaptador.notifyDataSetChanged();
         lista.setSelection(p.y);
@@ -355,7 +379,7 @@ public class Principal extends Activity implements Aplicacion.Oyente {
                 final Cancion x = (Cancion) o; ejemplo = x.id;
                 boolean suena = Reproductor.actual() != null && Reproductor.actual().id == x.id;
                 int e = app.base.estado(x.id);
-                c.a.setText(x.titulo); c.a.setTextColor(suena ? t.acento2 : t.texto);
+                c.a.setText(x.titulo); c.a.setTextColor(suena ? t.marca : t.texto);
                 c.b.setText(x.artista + " · " + (ver().tipo == ALBUM ? Cancion.tiempo(x.duracion) : x.album));
                 c.m.setVisibility(ver().tipo == COLA ? View.GONE : View.VISIBLE); c.m.poner(e, x.id == Descargas.actual ? Descargas.porcentaje : 0);
                 c.m.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View w) { int e = app.base.estado(x.id); if (e == -1 || e == Base.FALLIDA) confirmarDescarga(Collections.singletonList(x)); else opciones(i); } });
@@ -386,14 +410,14 @@ public class Principal extends Activity implements Aplicacion.Oyente {
         if (Reproductor.actual() == null || completo != null) return;
         final Tono t = Tono.t;
         boolean ancho = getResources().getConfiguration().screenWidthDp > getResources().getConfiguration().screenHeightDp;
-        LinearLayout l = caja(true); l.setBackground(new Vidrio.Fondo(t.alto, t.medio, t.bajo, 0, 0, false)); l.setClickable(true); l.setPadding(px(14), px(6), px(14), px(16));
+        LinearLayout l = caja(true); cuerpoCompleto = new Vidrio.Cuerpo(d, px(52)); l.setBackground(cuerpoCompleto); l.setClickable(true); l.setPadding(px(14), px(6), px(14), px(16));
         LinearLayout c = caja(false); Vidrio.Boton b = new Vidrio.Boton(this, Vidrio.CERRAR, false, "Cerrar"), q = new Vidrio.Boton(this, Vidrio.COLA, false, "Ver la cola");
         b.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { cerrarCompleto(); } });
         q.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { cerrarCompleto(); if (ver().tipo != COLA) { Pantalla p = new Pantalla(COLA); p.titulo = "Cola de reproducción"; p.y = Math.max(0, Reproductor.indice - 2); entrar(p); } } });
         TextView tt = texto("En curso", 16, t.rotulo, true); tt.setGravity(Gravity.CENTER); c.addView(b, px(46), px(46)); c.addView(tt, new LinearLayout.LayoutParams(0, -2, 1)); c.addView(q, px(46), px(46)); l.addView(c, -1, -2);
-        LinearLayout cuerpo = caja(!ancho), con = caja(true), izq = caja(true); filaArriba = c; controles = con; cara = new Vidrio.Caratula(this, true); caraDe = -1;
-        LinearLayout.LayoutParams lc = ancho ? new LinearLayout.LayoutParams(0, -1, 1) : new LinearLayout.LayoutParams(-1, 0, 1); cuerpo.addView(izq, lc);
-        visual = new Visual(this); visual.setFuente(analizador); marcoVisual = new FrameLayout(this); marcoVisual.addView(cara, -1, -1); marcoVisual.addView(visual, -1, -1); marcoVisual.setClickable(true); marcoVisual.setContentDescription("Visualización. Toca para ampliar; desliza para cambiar");
+        LinearLayout cuerpo2 = caja(!ancho), con = caja(true), izq = caja(true); filaArriba = c; controles = con; cara = new Vidrio.Caratula(this, true); caraDe = -1;
+        LinearLayout.LayoutParams lc = ancho ? new LinearLayout.LayoutParams(0, -1, 1) : new LinearLayout.LayoutParams(-1, 0, 1); cuerpo2.addView(izq, lc);
+        visual = new Visual(this); visual.setFuente(analizador); marcoVisual = new FrameLayout(this); marcoVisual.addView(visual, -1, -1); FrameLayout.LayoutParams lx = new FrameLayout.LayoutParams(-1, -1); marcoVisual.addView(cara, lx); marcoVisual.setClickable(true); marcoVisual.setContentDescription("Visualización. Toca para ampliar; desliza para cambiar");
         LinearLayout.LayoutParams lm = new LinearLayout.LayoutParams(-1, 0, 1); lm.setMargins(px(4), px(8), px(4), px(2)); izq.addView(marcoVisual, lm);
         marcoVisual.setOnTouchListener(new View.OnTouchListener() {
             private float x, y;
@@ -421,9 +445,16 @@ public class Principal extends Activity implements Aplicacion.Oyente {
         an.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { Reproductor.orden(Principal.this, "anterior"); } });
         si.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { Reproductor.orden(Principal.this, "siguiente"); } });
         k.addView(bAlea, px(50), px(50)); k.addView(an, px(68), px(68)); k.addView(bPlay, px(100), px(100)); k.addView(si, px(68), px(68)); k.addView(bRep, px(50), px(50)); con.addView(k, -1, -2);
-        cuerpo.addView(con, ancho ? new LinearLayout.LayoutParams(0, -2, 1) : new LinearLayout.LayoutParams(-1, -2)); l.addView(cuerpo, new LinearLayout.LayoutParams(-1, 0, 1));
-        completo = l; ((ViewGroup) raiz.getParent()).addView(l, -1, -1);
-        l.setTranslationY(getResources().getDisplayMetrics().heightPixels); l.animate().translationY(0).setDuration(260).start();
+        cuerpo2.addView(con, ancho ? new LinearLayout.LayoutParams(0, -2, 1) : new LinearLayout.LayoutParams(-1, -2)); l.addView(cuerpo2, new LinearLayout.LayoutParams(-1, 0, 1));
+        final LinearLayout fondo = l, mandos = k, abajo = con, todo = cuerpo2; final boolean acostado = ancho;
+        l.addOnLayoutChangeListener(new View.OnLayoutChangeListener() { @Override public void onLayoutChange(View v, int a, int b, int c, int e, int f, int g, int h, int i) {
+            if (ampliado || avance == null || cuerpoCompleto == null) return;
+            if (acostado) { cuerpoCompleto.cubierta(0, 0, 0, 0, 0, 0); return; }
+            float y = todo.getTop() + abajo.getTop(), x = todo.getLeft() + abajo.getLeft() + mandos.getLeft() + bPlay.getLeft() + bPlay.getWidth() / 2f;
+            cuerpoCompleto.cubierta(y + avance.getTop() + avance.getHeight() / 2f + px(13), x, y + mandos.getTop() + bPlay.getTop() + bPlay.getHeight() / 2f, bPlay.getWidth() * 0.4f, px(44), Math.min(fondo.getWidth() * 0.44f, px(150)));
+        } });
+        completo = l; ((ViewGroup) raiz.getParent()).addView(l, -1, -1); globo.bringToFront();
+        if (!Vidrio.quieto) { l.setTranslationY(getResources().getDisplayMetrics().heightPixels); l.animate().translationY(0).setDuration(260).start(); }
         mostrarVisual(false);
         cambioReproduccion();
     }
@@ -431,13 +462,15 @@ public class Principal extends Activity implements Aplicacion.Oyente {
         final View v = completo; if (v == null) return;
         if (ampliado) ampliar(false);
         analizador.cerrar(); visual = null; marcoVisual = null; filaArriba = filaVisual = controles = null; nombreVisual = null;
-        completo = null; led = null; avance = null; cara = null; bPlay = bAlea = bRep = null;
+        completo = null; led = null; avance = null; cara = null; bPlay = bAlea = bRep = null; cuerpoCompleto = null; cambioReproduccion();
+        if (Vidrio.quieto) { ((ViewGroup) v.getParent()).removeView(v); return; }
         v.animate().translationY(v.getHeight()).setDuration(200).withEndAction(new Runnable() { @Override public void run() { ViewGroup g = (ViewGroup) v.getParent(); if (g != null) g.removeView(v); } }).start();
     }
     // ------------------------------------------------------------ visualizaciones
 
     private boolean puedeAnalizar() { return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED; }
     private void cambiarVisual(int d) {
+        if (app.enAhorro()) { elegirAhorro(); return; }
         int t = app.ajustes.getInt("visual", MotorVisual.BARRAS);
         if (d != 0 && (t == MotorVisual.CARATULA || puedeAnalizar())) { t = (t + d + MotorVisual.CUANTOS) % MotorVisual.CUANTOS; app.ajustes.edit().putInt("visual", t).apply(); }
         mostrarVisual(true);
@@ -445,12 +478,31 @@ public class Principal extends Activity implements Aplicacion.Oyente {
     private void mostrarVisual(boolean pedir) {
         if (visual == null) return;
         int t = Math.max(0, Math.min(MotorVisual.CUANTOS - 1, app.ajustes.getInt("visual", MotorVisual.BARRAS)));
-        boolean anima = t != MotorVisual.CARATULA, puede = puedeAnalizar();
-        nombreVisual.setText(anima && !puede ? "Activar animaciones" : MotorVisual.NOMBRES[t]);
-        if (anima && puede) analizador.abrir(Reproductor.sesionSonido); else analizador.cerrar();
-        visual.setVisibility(anima && puede ? View.VISIBLE : View.GONE); cara.setVisibility(anima && puede ? View.GONE : View.VISIBLE);
-        visual.setTipo(anima && puede ? t : MotorVisual.CARATULA);
-        if (anima && !puede && (pedir || !app.ajustes.getBoolean("pidioVisual", false))) pedirPermisoVisual();
+        boolean caratula = t == MotorVisual.CARATULA, puede = puedeAnalizar(), ahorro = app.enAhorro(), anima = puede && !ahorro;
+        nombreVisual.setText(ahorro ? "Animaciones apagadas para ahorrar batería" : !caratula && !puede ? "Activar animaciones" : MotorVisual.NOMBRES[t]);
+        visual.setVisibility(anima ? View.VISIBLE : View.GONE); cara.setVisibility(anima && !caratula ? View.GONE : View.VISIBLE);
+        int m = anima ? px(16) : 0; ((FrameLayout.LayoutParams) cara.getLayoutParams()).setMargins(m, m, m, 0); cara.requestLayout();
+        visual.setTipo(t);
+        if (!caratula && !puede && !ahorro && (pedir || !app.ajustes.getBoolean("pidioVisual", false))) pedirPermisoVisual();
+        ajustarAnalisis();
+    }
+    /** La música solo se analiza mientras hay una animación a la vista. */
+    private void ajustarAnalisis() {
+        boolean puede = visible && !app.enAhorro() && puedeAnalizar(), s = Reproductor.suena() && !Reproductor.cargando();
+        miniVisual.setVisibility(!app.enAhorro() && puedeAnalizar() ? View.VISIBLE : View.GONE);
+        if (puede && (s || completo != null)) analizador.abrir(Reproductor.sesionSonido); else analizador.cerrar();
+        miniVisual.setSuena(puede && s && completo == null);
+        if (visual != null) visual.setSuena(puede && s);
+    }
+    private void aplicarAhorro() {
+        Vidrio.quieto = app.enAhorro();
+        if (Vidrio.quieto && ampliado) ampliar(false);
+        if (completo != null) { mostrarVisual(false); led.invalidate(); }
+        cambioReproduccion();
+    }
+    private void elegirAhorro() {
+        final String[] q = {"Desactivado: animaciones siempre", "Automático: cuando el celular active su ahorro de batería", "Siempre: sin animaciones"};
+        new AlertDialog.Builder(this).setTitle("Ahorro de batería").setSingleChoiceItems(q, app.modoAhorro(), new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface y, int k) { app.ajustes.edit().putInt("ahorro", k).apply(); y.dismiss(); aplicarAhorro(); } }).setNegativeButton("Cerrar", null).show();
     }
     private void pedirPermisoVisual() {
         final boolean cerrado = app.ajustes.getBoolean("negoVisual", false) && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO);
@@ -494,19 +546,21 @@ public class Principal extends Activity implements Aplicacion.Oyente {
         final Cancion c = Reproductor.actual();
         boolean s = Reproductor.suena();
         mini.setVisibility(c == null ? View.GONE : View.VISIBLE);
-        if (c == null) { if (completo != null) cerrarCompleto(); return; }
+        if (c == null) { ajustarAnalisis(); if (completo != null) cerrarCompleto(); return; }
         miniTitulo.setText(c.titulo); miniDetalle.setText(Reproductor.cargando() ? "Cargando…" : c.artista);
         miniPlay.poner(s ? Vidrio.PAUSA : Vidrio.PLAY, true, s ? "Pausar" : "Reproducir");
         if (completo != null) {
             boolean local = app.base.estado(c.id) == Base.LISTA;
             led.textos(c.titulo, c.artista + " · " + c.album, Reproductor.cargando() ? "Cargando…" : local ? "En este celular" : app.liviana() ? "Desde el computador, liviana" : "Desde el computador, original");
-            led.mover(s); visual.setPista(c.titulo, c.artista + " · " + c.album); visual.setSuena(s && !Reproductor.cargando());
+            led.mover(s); visual.setPista(c.titulo, c.artista + " · " + c.album);
             bPlay.poner(s ? Vidrio.PAUSA : Vidrio.PLAY, true, s ? "Pausar" : "Reproducir"); bAlea.poner(Vidrio.ALEATORIO, Reproductor.aleatorio, null); bRep.poner(Reproductor.repetir == Reproductor.UNA ? Vidrio.REPETIR_UNA : Vidrio.REPETIR, Reproductor.repetir != Reproductor.NADA, null);
         }
         if (caraDe != c.id) {
             caraDe = c.id; miniCara.poner(null); if (cara != null) cara.poner(null);
             app.caratulas.pedir(c.id, new Caratulas.Entrega() { @Override public void lista(long id, Bitmap b) { if (id == caraDe) { miniCara.poner(b); if (cara != null) cara.poner(b); } } });
         }
+        ajustarAnalisis();
+        if (app.aplazada != 0 && app.aplazada != c.id) { app.aplazada = 0; app.sincronizar(true); }
         tiempo();
         adaptador.notifyDataSetChanged();
     }
@@ -516,7 +570,20 @@ public class Principal extends Activity implements Aplicacion.Oyente {
         if (p.tipo == DESCARGAS && System.currentTimeMillis() - ultimaLista > 900) { ultimaLista = System.currentTimeMillis(); if (!p.cargando) { p.total = -1; cargar(); } }
         else adaptador.notifyDataSetChanged();
     }
-    @Override public void aviso(String t) { Toast.makeText(this, t, t.length() > 40 ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT).show(); }
+    /** Con un diálogo abierto el globo quedaría detrás. */
+    @Override public void aviso(String t) { if (hasWindowFocus()) globo.mostrar(t); else Toast.makeText(this, t, t.length() > 40 ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT).show(); }
+    @Override public void cambioCatalogo() {
+        for (Pantalla p : pila) if (p.tipo != COLA) { p.filas.clear(); p.total = -1; p.error = null; p.cargando = false; }
+        if (ver().tipo != COLA) recargar();
+        ofrecerReemplazos();
+    }
+    /** Si se borró una copia repetida que estaba aquí, se ofrece la que se conservó. */
+    private void ofrecerReemplazos() {
+        if (app.reemplazos.isEmpty() || isFinishing()) return;
+        final List<Cancion> l = new ArrayList<>(app.reemplazos); app.reemplazos.clear();
+        new AlertDialog.Builder(this).setTitle("Copias conservadas").setMessage(l.size() == 1 ? "En el computador borraste una copia repetida de «" + l.get(0).titulo + "» que tenías en este celular, y conservaste otra. ¿Descargar la que conservaste?" : "En el computador borraste copias repetidas de " + l.size() + " canciones que tenías en este celular, y conservaste otras. ¿Descargar las que conservaste?")
+            .setPositiveButton("Descargar", new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface x, int i) { confirmarDescarga(l); } }).setNegativeButton("No", null).show();
+    }
 
     // ------------------------------------------------------------ emparejar y opciones
 
@@ -553,7 +620,7 @@ public class Principal extends Activity implements Aplicacion.Oyente {
             v.setEnabled(false); e.setText("Emparejando…");
             app.ejecutar(new Aplicacion.Tarea<String>() {
                 @Override public String hacer() throws Exception { app.cliente.emparejar(host, puerto, codigo, Build.MANUFACTURER + " " + Build.MODEL); return app.cliente.nombre(); }
-                @Override public void listo(String n) { app.guardarPerfil(); a.dismiss(); aviso("Emparejado con " + n); pestana(ARTISTAS); }
+                @Override public void listo(String n) { app.guardarPerfil(); a.dismiss(); aviso("Emparejado con " + n); pestana(ARTISTAS); app.sincronizar(true); }
                 @Override public void fallo(Throwable x) { v.setEnabled(true); e.setText(Errores.explicar(x)); }
             });
         } });
@@ -561,15 +628,31 @@ public class Principal extends Activity implements Aplicacion.Oyente {
 
     private void menu() {
         final String[] q = {"Automática: original en casa, liviana afuera", "Siempre original", "Siempre liviana"};
-        final String[] m = {"Calidad al transmitir", "Piel", app.cliente.emparejado() ? "Emparejar otro computador" : "Emparejar un computador", "Borrar todas las descargas", "Ver el registro de errores"};
+        final String[] m = {"Calidad al transmitir", "Piel", "Ahorro de batería", "Borrar también lo que borres en el computador: " + (app.ajustes.getBoolean("borrarConPc", true) ? "sí" : "no"), app.cliente.emparejado() ? "Emparejar otro computador" : "Emparejar un computador", "Borrar todas las descargas", "Ver el registro de errores"};
         new AlertDialog.Builder(this).setTitle(app.cliente.emparejado() ? "Conectado a " + app.cliente.nombre() : "Lumo Móvil").setItems(m, new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface x, int i) {
             if (i == 0) new AlertDialog.Builder(Principal.this).setTitle(m[0]).setSingleChoiceItems(q, app.calidad(), new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface y, int k) { app.ajustes.edit().putInt("calidad", k).apply(); y.dismiss(); if (Reproductor.yo != null) Reproductor.yo.prepararSiguiente(); aviso("Se aplicará desde la próxima canción"); } }).show();
-            else if (i == 1) { String[] n = new String[Tono.TODOS.length]; int act = 0; for (int k = 0; k < n.length; k++) { n[k] = Tono.TODOS[k].nombre; if (Tono.TODOS[k] == Tono.t) act = k; }
-                new AlertDialog.Builder(Principal.this).setTitle("Piel").setSingleChoiceItems(n, act, new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface y, int k) { Tono.t = Tono.TODOS[k]; app.ajustes.edit().putInt("piel", k).apply(); y.dismiss(); construir(); cambioReproduccion(); } }).show(); }
-            else if (i == 2) emparejar();
-            else if (i == 3) borrarTodo();
+            else if (i == 1) elegirPiel();
+            else if (i == 2) elegirAhorro();
+            else if (i == 3) elegirBorrado();
+            else if (i == 4) emparejar();
+            else if (i == 5) borrarTodo();
             else verRegistro();
         } }).show();
+    }
+    private void elegirPiel() {
+        HorizontalScrollView h = new HorizontalScrollView(this); h.setHorizontalScrollBarEnabled(false); LinearLayout l = caja(false); l.setPadding(px(16), px(12), px(16), px(4)); h.addView(l);
+        final AlertDialog a = new AlertDialog.Builder(this).setTitle("Piel").setView(h).setNegativeButton("Cerrar", null).create();
+        for (int i = 0; i < Tono.TODOS.length; i++) {
+            final int k = i; Vidrio.Muestra m = new Vidrio.Muestra(this, Tono.TODOS[i], Tono.TODOS[i] == Tono.t);
+            m.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { a.dismiss(); Tono.t = Tono.TODOS[k]; app.ajustes.edit().putInt("piel", k).apply(); ver().y = lista.getFirstVisiblePosition(); boolean abierto = completo != null; construir(); cambioReproduccion(); if (abierto) abrirCompleto(); } });
+            l.addView(m, px(112), px(112));
+        }
+        a.show();
+    }
+    private void elegirBorrado() {
+        final boolean si = app.ajustes.getBoolean("borrarConPc", true);
+        new AlertDialog.Builder(this).setTitle("Borrados del computador").setMessage("Cuando borras una canción desde Lumo en el computador, su copia también se borra de este celular la próxima vez que se conecte.\n\n" + (si ? "Ahora está activado." : "Ahora está desactivado. Al activarlo se aplicará también lo que hayas borrado mientras tanto."))
+            .setPositiveButton(si ? "Desactivar" : "Activar", new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface x, int i) { app.ajustes.edit().putBoolean("borrarConPc", !si).apply(); if (!si) app.sincronizar(true); } }).setNegativeButton("Cerrar", null).show();
     }
     private void borrarTodo() {
         final int n = app.base.contar(Base.LISTA);

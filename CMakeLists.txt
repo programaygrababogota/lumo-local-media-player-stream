@@ -1,7 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
-project(lumo VERSION 1.1.0 LANGUAGES CXX)
+project(lumo VERSION 1.2.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_C_STANDARD 11)
 set(CMAKE_AUTOMOC ON)
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
@@ -24,7 +25,7 @@ pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse)
 
 add_library(lumo_nucleo STATIC
   codigo/registro.cpp codigo/decodificador.cpp codigo/motor.cpp codigo/biblioteca.cpp
-  codigo/servidor.cpp codigo/diagnostico.cpp)
+  codigo/servidor.cpp codigo/diagnostico.cpp codigo/borrado.cpp codigo/duplicados.cpp codigo/organizador.cpp)
 target_include_directories(lumo_nucleo PUBLIC codigo)
 target_link_libraries(lumo_nucleo PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::Sql PkgConfig::AV PkgConfig::PULSE)
 target_compile_options(lumo_nucleo PUBLIC -Wall -Wextra)
@@ -32,8 +33,22 @@ target_compile_definitions(lumo_nucleo PUBLIC LUMO_VERSION="${PROJECT_VERSION}")
 
 add_executable(lumo
   codigo/main.cpp codigo/piel.cpp codigo/controles.cpp codigo/visual.cpp codigo/modelos.cpp codigo/controlador.cpp
-  codigo/paginas.cpp codigo/ventana.cpp codigo/mpris.cpp)
+  codigo/paginas.cpp codigo/gestion.cpp codigo/ventana.cpp codigo/mpris.cpp)
 target_link_libraries(lumo PRIVATE lumo_nucleo Qt6::Widgets Qt6::DBus)
+
+# Ganizor, el organizador de música: se incluye completo y corre como programa aparte.
+pkg_check_modules(TAGLIB IMPORTED_TARGET taglib_c>=2.0 taglib>=2.0)
+if(TAGLIB_FOUND)
+  find_package(Threads REQUIRED)
+  add_executable(ganizor ganizor/main.c ganizor/util.c ganizor/texto.c ganizor/plataforma.c ganizor/etiquetas.c
+    ganizor/biblioteca.c ganizor/plan.c ganizor/ejecucion.c ganizor/silencio.cpp)
+  set_target_properties(ganizor PROPERTIES AUTOMOC OFF C_EXTENSIONS ON)
+  target_link_libraries(ganizor PRIVATE PkgConfig::TAGLIB Threads::Threads)
+  install(TARGETS ganizor RUNTIME DESTINATION lib/lumo)
+  install(FILES ganizor/LICENSE DESTINATION share/licenses/lumo-reproductor RENAME LICENSE.ganizor)
+else()
+  message(WARNING "Falta TagLib 2: Lumo se compila sin la función de organizar la música")
+endif()
 
 if(LUMO_PRUEBAS)
   add_executable(pruebas_nucleo pruebas/pruebas_nucleo.cpp)

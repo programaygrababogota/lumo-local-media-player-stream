@@ -10,6 +10,7 @@
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QImageReader>
+#include <QLocale>
 #include <QSaveFile>
 #include <QSet>
 #include <QSqlError>
@@ -28,6 +29,11 @@ QString normalizar(const QString &s) {
     return r;
 }
 
+QString tamanoTexto(qint64 b) {
+    if (b >= 1000000000) return QString("%1 gigabytes").arg(QLocale(QLocale::Spanish).toString(double(b) / 1e9, 'f', 1));
+    if (b >= 1000000) return QString("%1 megabytes").arg(QLocale(QLocale::Spanish).toString(double(b) / 1e6, 'f', b < 10000000 ? 1 : 0));
+    return QString("%1 kilobytes").arg(std::max<qint64>(1, b / 1000));
+}
 QString duracionTexto(qint64 ms) {
     if (ms <= 0) return QStringLiteral("–:––");
     const qint64 s = ms / 1000;
@@ -105,6 +111,9 @@ Biblioteca::Biblioteca(const QString &archivo) : m_conexion("lumo-" + QUuid::cre
     ejecutar("CREATE TABLE IF NOT EXISTS lista_pistas(lista INTEGER NOT NULL REFERENCES listas(id) ON DELETE CASCADE, orden INTEGER NOT NULL, pista INTEGER NOT NULL)");
     ejecutar("CREATE INDEX IF NOT EXISTS i_lista ON lista_pistas(lista, orden)");
     ejecutar("CREATE TABLE IF NOT EXISTS dispositivos(id INTEGER PRIMARY KEY AUTOINCREMENT, nombre TEXT, huella BLOB UNIQUE, ultimo TEXT)");
+    ejecutar("CREATE TABLE IF NOT EXISTS borradas(n INTEGER PRIMARY KEY AUTOINCREMENT, pista INTEGER NOT NULL, titulo TEXT, artista TEXT, ruta TEXT, fecha TEXT, reemplazo INTEGER DEFAULT 0, hecho INTEGER DEFAULT 0)");
+    ejecutar("CREATE TABLE IF NOT EXISTS datos(clave TEXT PRIMARY KEY, valor TEXT)");
+    ejecutar("CREATE TABLE IF NOT EXISTS duplicados_ignorados(firma TEXT PRIMARY KEY)");
 }
 
 Biblioteca::~Biblioteca() {
@@ -193,6 +202,15 @@ QVector<qint64> Biblioteca::idsDeLista(qint64 l) const {
     return consultarIds("SELECT pista FROM lista_pistas JOIN pistas ON pistas.id=pista WHERE lista=? ORDER BY orden", {l});
 }
 
+static const char *COLUMNAS = "id,ruta,titulo,artista,albumartista,album,genero,formato,anio,disco,numero,canales,frecuencia,bits,tasa,duracion,tamano";
+static Pista leerFila(const QSqlQuery &q) {
+    Pista p;
+    p.id = q.value(0).toLongLong(); p.ruta = q.value(1).toString(); p.titulo = q.value(2).toString(); p.artista = q.value(3).toString();
+    p.albumArtista = q.value(4).toString(); p.album = q.value(5).toString(); p.genero = q.value(6).toString(); p.formato = q.value(7).toString();
+    p.anio = q.value(8).toInt(); p.disco = q.value(9).toInt(); p.numero = q.value(10).toInt(); p.canales = q.value(11).toInt();
+    p.frecuencia = q.value(12).toInt(); p.bits = q.value(13).toInt(); p.tasa = q.value(14).toLongLong(); p.duracionMs = q.value(15).toLongLong(); p.tamano = q.value(16).toLongLong();
+    return p;
+}
 QVector<Pista> Biblioteca::pistas(const QVector<qint64> &ids) const {
     QHash<qint64, Pista> h;
     for (int i = 0; i < ids.size(); i += 400) {
@@ -200,19 +218,20 @@ QVector<Pista> Biblioteca::pistas(const QVector<qint64> &ids) const {
         for (int j = i; j < std::min<int>(i + 400, int(ids.size())); ++j) n << QString::number(ids[j]);
         QSqlQuery q(m_db);
         q.setForwardOnly(true);
-        correr(q, "SELECT id,ruta,titulo,artista,albumartista,album,genero,formato,anio,disco,numero,canales,frecuencia,bits,tasa,duracion,tamano FROM pistas WHERE id IN (" + n.join(',') + ")");
-        while (q.next()) {
-            Pista p;
-            p.id = q.value(0).toLongLong(); p.ruta = q.value(1).toString(); p.titulo = q.value(2).toString(); p.artista = q.value(3).toString();
-            p.albumArtista = q.value(4).toString(); p.album = q.value(5).toString(); p.genero = q.value(6).toString(); p.formato = q.value(7).toString();
-            p.anio = q.value(8).toInt(); p.disco = q.value(9).toInt(); p.numero = q.value(10).toInt(); p.canales = q.value(11).toInt();
-            p.frecuencia = q.value(12).toInt(); p.bits = q.value(13).toInt(); p.tasa = q.value(14).toLongLong(); p.duracionMs = q.value(15).toLongLong(); p.tamano = q.value(16).toLongLong();
-            h.insert(p.id, p);
-        }
+        correr(q, QString("SELECT %1 FROM pistas WHERE id IN (").arg(COLUMNAS) + n.join(',') + ")");
+        while (q.next()) { const Pista p = leerFila(q); h.insert(p.id, p); }
     }
     QVector<Pista> r;
     r.reserve(ids.size());
     for (qint64 id : ids) r.append(h.value(id));
+    return r;
+}
+QVector<Pista> Biblioteca::todas() const {
+    QSqlQuery q(m_db);
+    q.setForwardOnly(true);
+    correr(q, QString("SELECT %1 FROM pistas WHERE suelta=0 ORDER BY id").arg(COLUMNAS));
+    QVector<Pista> r;
+    while (q.next()) r.append(leerFila(q));
     return r;
 }
 Pista Biblioteca::pista(qint64 id) const { return pistas({id}).value(0); }
@@ -348,6 +367,76 @@ QVector<Biblioteca::Dispositivo> Biblioteca::dispositivos() const {
     return r;
 }
 void Biblioteca::quitarDispositivo(qint64 id) { QSqlQuery q(m_db); correr(q, "DELETE FROM dispositivos WHERE id=?", {id}); }
+
+// ---------------------------------------------------------------- borrado y cambios de lugar
+
+QString Biblioteca::identidad() {
+    QSqlQuery q(m_db);
+    correr(q, "INSERT OR IGNORE INTO datos VALUES('identidad',?)", {QUuid::createUuid().toString(QUuid::Id128)});
+    correr(q, "SELECT valor FROM datos WHERE clave='identidad'");
+    return q.next() ? q.value(0).toString() : QString();
+}
+qint64 Biblioteca::anunciarBorrado(const Pista &p, qint64 reemplazo) {
+    QSqlQuery q(m_db);
+    correr(q, "INSERT INTO borradas(pista,titulo,artista,ruta,fecha,reemplazo,hecho) VALUES(?,?,?,?,?,?,0)", {p.id, p.titulo, p.artista, p.ruta, QDateTime::currentDateTime().toString(Qt::ISODate), reemplazo});
+    return q.lastInsertId().toLongLong();
+}
+void Biblioteca::confirmarBorrado(qint64 n) {
+    Transaccion t(m_db);
+    QSqlQuery q(m_db);
+    correr(q, "SELECT pista,reemplazo FROM borradas WHERE n=?", {n});
+    if (!q.next()) return;
+    const qint64 id = q.value(0).toLongLong(), nuevo = q.value(1).toLongLong();
+    // En las listas propias, la copia conservada toma el lugar de la borrada.
+    if (nuevo) correr(q, "UPDATE lista_pistas SET pista=? WHERE pista=?", {nuevo, id});
+    else correr(q, "DELETE FROM lista_pistas WHERE pista=?", {id});
+    correr(q, "UPDATE borradas SET reemplazo=? WHERE reemplazo=?", {nuevo, id});
+    correr(q, "DELETE FROM pistas WHERE id=?", {id});
+    correr(q, "UPDATE borradas SET hecho=1 WHERE n=?", {n});
+    t.confirmar();
+}
+void Biblioteca::cancelarBorrado(qint64 n) { QSqlQuery q(m_db); correr(q, "DELETE FROM borradas WHERE n=? AND hecho=0", {n}); }
+void Biblioteca::conciliarBorrados() {
+    QSqlQuery q(m_db);
+    correr(q, "SELECT n,ruta FROM borradas WHERE hecho=0");
+    QVector<QPair<qint64, QString>> v;
+    while (q.next()) v.append({q.value(0).toLongLong(), q.value(1).toString()});
+    for (const auto &[n, ruta] : v) {
+        // Si la carpeta tampoco está, puede ser un disco sin montar: no se da por borrada.
+        if (!QFile::exists(ruta) && QFileInfo(ruta).absoluteDir().exists()) confirmarBorrado(n);
+        else cancelarBorrado(n);
+    }
+}
+QVector<Biblioteca::Borrada> Biblioteca::borradasDesde(qint64 n, int cuantas) const {
+    QSqlQuery q(m_db);
+    correr(q, "SELECT n,pista,titulo,artista,reemplazo FROM borradas WHERE hecho=1 AND n>? ORDER BY n LIMIT ?", {n, cuantas});
+    QVector<Borrada> r;
+    while (q.next()) r.append({q.value(0).toLongLong(), q.value(1).toLongLong(), q.value(2).toString(), q.value(3).toString(), q.value(4).toLongLong()});
+    return r;
+}
+int Biblioteca::cambiarRutas(const QVector<QPair<QString, QString>> &movidas) {
+    Transaccion t(m_db);
+    QSqlQuery q(m_db);
+    QVector<QPair<qint64, QString>> v;
+    for (const auto &[de, a] : movidas) if (const qint64 id = idDeRuta(de)) v.append({id, a});
+    // Dos pasos, porque dos archivos pueden haber intercambiado sus nombres.
+    for (const auto &[id, a] : v) correr(q, "UPDATE pistas SET ruta=? WHERE id=?", {QString("\x01%1").arg(id), id});
+    for (const auto &[id, a] : v) {
+        correr(q, "DELETE FROM pistas WHERE ruta=?", {a}); // registro viejo de un archivo que ya no estaba ahí
+        correr(q, "UPDATE pistas SET ruta=? WHERE id=?", {a, id});
+    }
+    t.confirmar();
+    return int(v.size());
+}
+void Biblioteca::ignorarDuplicado(const QString &f) { QSqlQuery q(m_db); correr(q, "INSERT OR IGNORE INTO duplicados_ignorados VALUES(?)", {f}); }
+void Biblioteca::olvidarIgnorados() { ejecutar("DELETE FROM duplicados_ignorados"); }
+QSet<QString> Biblioteca::ignorados() const {
+    QSqlQuery q(m_db);
+    correr(q, "SELECT firma FROM duplicados_ignorados");
+    QSet<QString> r;
+    while (q.next()) r.insert(q.value(0).toString());
+    return r;
+}
 
 // ---------------------------------------------------------------- exploración
 

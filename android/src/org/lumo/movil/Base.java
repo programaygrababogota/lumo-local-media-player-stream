@@ -75,6 +75,31 @@ public class Base extends SQLiteOpenHelper {
         if (estado(id) != LISTA) return null;
         try (Cursor q = getReadableDatabase().rawQuery("SELECT datos,estado,error FROM descargas WHERE id=" + id, null)) { Descarga d = q.moveToNext() ? leer(q) : null; return d == null || d.c.uri.isEmpty() ? null : d.c; }
     }
+    /** La canción con ese número, esté como esté. */
+    synchronized Cancion guardada(long id) {
+        if (estado(id) < 0) return null;
+        try (Cursor q = getReadableDatabase().rawQuery("SELECT datos,estado,error FROM descargas WHERE id=" + id, null)) { Descarga d = q.moveToNext() ? leer(q) : null; return d == null ? null : d.c; }
+    }
+    /** El celular se unió a otra biblioteca: los números de antes ya no significan lo mismo. Las descargas se conservan con números propios (negativos). */
+    synchronized Map<Long, Long> desligar() {
+        Map<Long, Long> r = new HashMap<>();
+        SQLiteDatabase d = getWritableDatabase();
+        long libre = -1;
+        for (long k : estados.keySet()) libre = Math.min(libre, k - 1);
+        d.beginTransaction();
+        try {
+            d.delete("descargas", "id>0 AND estado<>" + LISTA, null);
+            for (Descarga x : todas()) if (x.c.id > 0) {
+                long viejo = x.c.id; x.c.id = libre--;
+                ContentValues v = new ContentValues(); v.put("id", x.c.id); v.put("datos", x.c.json().toString());
+                d.update("descargas", v, "id=" + viejo, null); r.put(viejo, x.c.id);
+            }
+            d.setTransactionSuccessful();
+        } finally { d.endTransaction(); }
+        estados.clear();
+        try (Cursor q = d.rawQuery("SELECT id,estado FROM descargas", null)) { while (q.moveToNext()) estados.put(q.getLong(0), q.getInt(1)); }
+        return r;
+    }
     synchronized List<Descarga> todas() {
         List<Descarga> l = new ArrayList<>();
         try (Cursor q = getReadableDatabase().rawQuery("SELECT datos,estado,error FROM descargas ORDER BY CASE estado WHEN 1 THEN 0 WHEN 0 THEN 1 WHEN 3 THEN 2 ELSE 3 END, CASE WHEN estado=2 THEN artista END COLLATE NOCASE, CASE WHEN estado=2 THEN album END COLLATE NOCASE, orden", null)) {

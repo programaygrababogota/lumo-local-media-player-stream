@@ -55,6 +55,7 @@ QAbstractScrollArea::corner { background: transparent; }
 QPushButton { color: %ROT%; border: 1px solid %BORDE%; border-radius: 10px; padding: 4px 14px; min-height: 14px; background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 %B1%, stop:0.48 %MEDIO%, stop:0.5 %B2%, stop:1 %MEDIO%); }
 QPushButton:hover { border-color: %ACENTO2%; background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 white, stop:0.48 %SEL1%, stop:0.5 %ACENTO%, stop:1 %SEL1%); color: %ROTHOVER%; }
 QPushButton:pressed { background: %SEL2%; color: white; }
+QPushButton:checked { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 %SEL1%, stop:0.48 %ACENTO%, stop:0.5 %SEL2%, stop:1 %ACENTO2%); color: white; border-color: %TENUE%; }
 QPushButton:disabled { color: %TENUE%; }
 QPushButton:focus { border-color: %ACENTO2%; }
 QLineEdit, QComboBox, QSpinBox { color: %LED%; background: %LEDF%; border: 1px solid %BORDE%; border-radius: 9px; padding: 3px 9px; selection-background-color: %ACENTO%; }
@@ -69,8 +70,10 @@ QMenu::item:selected { background: %ACENTO%; color: white; }
 QMenu::item:disabled { color: %TENUE%; }
 QMenu::separator { height: 1px; background: %LINEA%; margin: 4px 6px; }
 QCheckBox { spacing: 7px; }
-QCheckBox::indicator { width: 13px; height: 13px; border-radius: 4px; border: 1px solid %BORDE%; background: %LEDF%; }
-QCheckBox::indicator:checked { background: qradialgradient(cx:0.5,cy:0.4,radius:0.6, stop:0 white, stop:0.35 %LED%, stop:1 %LEDF%); }
+QRadioButton { spacing: 7px; }
+QRadioButton::indicator { width: 13px; height: 13px; border-radius: 7px; border: 1px solid %TENUE%; background: %LEDF%; }
+QCheckBox::indicator, QListView::indicator { width: 13px; height: 13px; border-radius: 4px; border: 1px solid %TENUE%; background: %LEDF%; }
+QCheckBox::indicator:checked, QListView::indicator:checked, QRadioButton::indicator:checked { background: qradialgradient(cx:0.5,cy:0.4,radius:0.6, stop:0 white, stop:0.35 %LED%, stop:1 %LEDF%); }
 QLabel#titulo { font-size: 17px; font-weight: bold; color: %TEXTO%; }
 QLabel#tenue { color: %TENUE%; }
 QSplitter::handle { background: %LINEA%; }
@@ -132,6 +135,8 @@ void pintarIcono(QPainter &p, Icono i, const QRectF &r, const QColor &c) {
     case Icono::PantallaCompleta: linea(); quebrada({{9, 4}, {4, 4}, {4, 9}}); quebrada({{15, 4}, {20, 4}, {20, 9}}); quebrada({{9, 20}, {4, 20}, {4, 15}}); quebrada({{15, 20}, {20, 20}, {20, 15}}); break;
     case Icono::Izquierda: linea(); quebrada({{15, 5}, {8, 12}, {15, 19}}); break;
     case Icono::Derecha: linea(); quebrada({{9, 5}, {16, 12}, {9, 19}}); break;
+    case Icono::Duplicados: linea(); p.drawRoundedRect(QRectF(4, 4, 11, 11), 2, 2); quebrada({{18.5, 9}, {20, 9}, {20, 20}, {9, 20}, {9, 18.5}}); break;
+    case Icono::Organizar: linea(); { QPainterPath a; a.moveTo(3, 19); a.lineTo(3, 5); a.lineTo(9, 5); a.lineTo(11, 8); a.lineTo(21, 8); a.lineTo(21, 19); a.closeSubpath(); p.drawPath(a); } quebrada({{8, 13.5}, {16, 13.5}}); quebrada({{13.5, 11}, {16, 13.5}, {13.5, 16}}); break;
     case Icono::Buscar: linea(); p.drawEllipse(QPointF(10.5, 10.5), 6, 6); p.drawLine(QPointF(15, 15), QPointF(20, 20)); break;
     }
     p.restore();

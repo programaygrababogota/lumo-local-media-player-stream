@@ -33,13 +33,23 @@ class Caratulas {
             for (int i = 0; i < f.length - 1000; i++) f[i].delete();
         }
     }
+    /** Las imágenes de las descargas que se conservan cambian de número; las demás se olvidan. */
+    void mudar(Map<Long, Long> n) {
+        File[] l = carpeta.listFiles();
+        if (l != null) for (File f : l) {
+            Long a = null;
+            try { a = n.get(Long.parseLong(f.getName().replaceFirst("\\..*$", ""))); } catch (NumberFormatException e) { /* archivo ajeno */ }
+            if (a != null) f.renameTo(new File(carpeta, a + ".jpg")); else if (!f.getName().startsWith("-")) f.delete();
+        }
+        memoria.evictAll();
+    }
     Bitmap ya(long id) { return memoria.get(id); }
     /** Solo desde el hilo principal. */
     void pedir(final long id, Entrega e) {
         Bitmap b = memoria.get(id);
         if (b != null) { e.lista(id, b); return; }
         Long t = sinImagen.get(id);
-        if (id <= 0 || t != null && System.currentTimeMillis() - t < 60000) { e.lista(id, null); return; }
+        if (id == 0 || t != null && System.currentTimeMillis() - t < 60000) { e.lista(id, null); return; }
         List<Entrega> l = pedidas.get(id);
         if (l != null) { l.add(e); return; }
         l = new ArrayList<>(); l.add(e); pedidas.put(id, l);
@@ -53,6 +63,7 @@ class Caratulas {
     private Bitmap cargar(long id) {
         File f = new File(carpeta, id + ".jpg");
         if (f.exists()) { Bitmap b = BitmapFactory.decodeFile(f.getPath()); if (b != null) { f.setLastModified(System.currentTimeMillis()); return b; } f.delete(); }
+        if (id < 0) return null; // de otra biblioteca: solo existe aquí
         HttpURLConnection c = null;
         try {
             Cliente cl = Aplicacion.yo.cliente;

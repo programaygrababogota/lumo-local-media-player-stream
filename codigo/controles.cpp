@@ -83,6 +83,14 @@ void BotonSeccion::paintEvent(QPaintEvent *) {
     const QRectF t = r.adjusted(37, 0, -4, 0);
     if (sombra) { p.setPen(QColor(0, 0, 0, 130)); p.drawText(t.translated(0, 1), Qt::AlignVCenter | Qt::AlignLeft, text()); }
     p.setPen(c); p.drawText(t, Qt::AlignVCenter | Qt::AlignLeft, text());
+    if (m_cuenta) {
+        const QString n = m_cuenta > 999 ? "999+" : QString::number(m_cuenta);
+        f.setPixelSize(10); f.setBold(true); p.setFont(f);
+        const double a = std::max(18.0, QFontMetricsF(f).horizontalAdvance(n) + 9);
+        const QRectF e(r.right() - a - (isChecked() ? 5 : 1), r.center().y() - 8, a, 16);
+        p.setPen(QPen(QColor(0, 0, 0, 90), 1)); p.setBrush(QColor("#e07818")); p.drawRoundedRect(e, 8, 8);
+        p.setPen(Qt::white); p.drawText(e, Qt::AlignCenter, n);
+    }
 }
 
 // ---------------------------------------------------------------- deslizadores
@@ -226,7 +234,9 @@ void PantallaLuminosa::paintEvent(QPaintEvent *) {
     const double hd = std::min(24.0, r.height() * 0.32);
     pintarDigitos(p, tx, QRectF(12, r.bottom() - hd - 9, r.width(), hd), k.led);
     f.setPixelSize(10); p.setFont(f);
-    p.drawText(QRectF(r.width() * 0.42, r.bottom() - hd - 9, r.width() * 0.58 - 12, hd), Qt::AlignRight | Qt::AlignBottom | Qt::TextWordWrap, m_formato);
+    QStringList lin = m_formato.split('\n'); // si no cabe, se omiten los últimos datos en vez de partir la línea
+    while (QFontMetricsF(p.font()).horizontalAdvance(lin[0]) > r.width() * 0.58 - 12 && lin[0].contains(" · ")) lin[0].truncate(lin[0].lastIndexOf(" · "));
+    p.drawText(QRectF(r.width() * 0.42, r.bottom() - hd - 9, r.width() * 0.58 - 12, hd), Qt::AlignRight | Qt::AlignBottom, lin.join('\n'));
     // Reflejo del vidrio
     QPainterPath v; v.moveTo(4, 4); v.lineTo(r.width() - 4, 4); v.quadTo(r.width() / 2, r.height() * 0.30, 4, r.height() * 0.42); v.closeSubpath();
     p.fillPath(v.intersected(marco), QColor(255, 255, 255, 16));

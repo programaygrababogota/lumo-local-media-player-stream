@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Pruebas automáticas del núcleo: formatos, archivos dañados, ecualizador, 7.1, continuidad y servidor de sonido.
 #include "biblioteca.h"
+#include "borrado.h"
+#include "duplicados.h"
+#include "organizador.h"
 #include "decodificador.h"
 #include "motor.h"
 #include "registro.h"
 #include <QCoreApplication>
 #include <QDir>
+#include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QProcess>
@@ -325,6 +329,137 @@ static void biblioteca(const QString &carpeta) {
     comprobar(Biblioteca::repararSiHaceFalta(mala), "detecta y aparta una base dañada"); { Biblioteca c(mala); comprobar(c.total() == 0, "y empieza una nueva"); }
 }
 
+static Pista ficha(qint64 id, const QString &artista, const QString &album, int n, const QString &titulo, const QString &carpeta, const QString &formato = "flac", qint64 ms = 200000, qint64 tasa = 900000) {
+    Pista p; p.id = id; p.artista = p.albumArtista = artista; p.album = album; p.numero = n; p.titulo = titulo; p.formato = formato; p.duracionMs = ms + n * 1000; p.tasa = tasa; p.bits = formato == "flac" ? 16 : 0; p.frecuencia = 44100; p.canales = 2;
+    p.tamano = p.duracionMs * tasa / 8000; p.ruta = QString("/m/%1/%2 %3.%4").arg(carpeta).arg(n, 2, 10, QChar('0')).arg(titulo, formato); return p;
+}
+static void duplicados() {
+    std::printf("— Duplicados\n");
+    const auto igual = [](const char *a, const char *b, bool album = false) { return analizarNombre(a, album) == analizarNombre(b, album); };
+    for (const auto &[a, b] : QVector<QPair<const char *, const char *>>{{"Come Together", "Come Together (Remastered 2009)"}, {"Come Together", "Come Together - 2019 Mix Remaster"}, {"Canción", "CANCION"}, {"Hola (feat. Ana)", "Hola"}, {"Hola", "Hola ft. Ana"}, {"Uno [Explicit]", "Uno"}, {"Rock & Roll", "Rock and Roll"}, {"Don't Stop", "Dont Stop"}, {"Dos (Album Version)", "Dos"}, {"Tres - Remastered", "Tres"}})
+        if (!QString(b).contains("Mix")) comprobar(igual(a, b), QString("«%1» = «%2»").arg(a, b));
+    for (const auto &[a, b] : QVector<QPair<const char *, const char *>>{{"Hey", "Hey (Live)"}, {"Hey", "Hey - En vivo"}, {"Hey", "Hey (Acoustic Version)"}, {"Hey", "Hey (Versión acústica)"}, {"Hey (Live in Paris)", "Hey (Live in Rome)"}, {"Hey", "Hey (Demo)"}, {"Hey", "Hey (Karaoke Version)"}, {"Hey", "Hey (Extended Mix)"}, {"Parte 1", "Parte 2"}, {"Hey (Part 1)", "Hey (Part 2)"}, {"Hey", "Hey (Taylor's Version)"}, {"Hey", "Hey (Instrumental)"}, {"Live Forever", "Live Forever (Live)"}, {"Hey", "Hey (DJ X Remix)"}, {"Hey", "Hey [MTV Unplugged]"}})
+        comprobar(!igual(a, b), QString("«%1» ≠ «%2»").arg(a, b));
+    comprobar(analizarNombre("Live Forever", false).versiones.isEmpty() && analizarNombre("Live and Let Die", false).versiones.isEmpty(), "«Live Forever» no es una versión en vivo");
+    for (const char *x : {"Abbey Road (Super Deluxe Edition)", "Abbey Road [Deluxe]", "Abbey Road (50th Anniversary Edition)", "Abbey Road - Extended Edition", "Abbey Road Deluxe Edition", "Abbey Road (Special Edition) [FLAC]", "Abbey Road (1969)", "Abbey Road (Edición especial)", "Abbey Road (Remastered 2009)", "ABBEY ROAD (Deluxe) (Remastered)"})
+        comprobar(igual("Abbey Road", x, true), QString("álbum «%1» = «Abbey Road»").arg(x));
+    for (const char *x : {"Live at Abbey Road", "Abbey Road (Live)", "Abbey Road (Acoustic)", "Abbey Road Sessions", "Abbey Road 2", "Abbey Road (Remixes)"}) comprobar(!igual("Abbey Road", x, true), QString("álbum «%1» ≠ «Abbey Road»").arg(x));
+    comprobar(analizarNombre("X (Super Deluxe Edition)", true).edicion > analizarNombre("X (Special Edition)", true).edicion && analizarNombre("X (Special Edition)", true).edicion > analizarNombre("X (Remastered)", true).edicion, "orden de las ediciones");
+    comprobar(claveArtista("The Beatles") == claveArtista("beatles") && claveArtista("Beatles, The") == claveArtista("Beatles") && claveArtista("Simon & Garfunkel") == claveArtista("Simon and Garfunkel") && claveArtista("Café Tacvba feat. X") == claveArtista("Cafe Tacvba"), "nombres de artista");
+
+    QVector<Pista> v; qint64 id = 0;
+    const QStringList t{"Uno", "Dos", "Tres", "Cuatro", "Cinco"};
+    for (int i = 0; i < 5; ++i) v << ficha(++id, "Banda", "Disco", i + 1, t[i], "Banda/Disco");                                  // 1-5 normal
+    for (int i = 0; i < 5; ++i) v << ficha(++id, "Banda", "Disco (Deluxe Edition)", i + 1, t[i], "Banda/Disco Deluxe");          // 6-12 de lujo
+    for (int i = 0; i < 2; ++i) v << ficha(++id, "Banda", "Disco (Deluxe Edition)", i + 6, QString("Extra %1").arg(i), "Banda/Disco Deluxe");
+    for (int i = 0; i < 5; ++i) v << ficha(++id, "Banda", "Live at Disco", i + 1, t[i], "Banda/En vivo");                       // 13-17 en vivo
+    for (int i = 0; i < 4; ++i) v << ficha(++id, "Otra", "Calidad", i + 1, t[i], "Otra/mp3", "mp3", 200000, 320000);           // 18-21
+    for (int i = 0; i < 4; ++i) v << ficha(++id, "Otra", "Calidad", i + 1, t[i], "Otra/flac");                                  // 22-25
+    v << ficha(++id, "Sola", "Album", 1, "Repetida", "Sola/a", "mp3", 200000, 128000); v << ficha(++id, "Sola", "Album", 1, "Repetida", "Descargas", "mp3", 200500, 320000); // 26, 27
+    v << ficha(++id, "Sola", "Album", 2, "Repetida (Live)", "Sola/b"); v << ficha(++id, "Sola", "Grandes éxitos", 1, "Repetida", "Sola/c");                                  // 28, 29
+    v << ficha(++id, "Sola", "Inter", 1, "Intro", "Sola/i"); v << ficha(++id, "Sola", "Inter", 5, "Intro", "Sola/i");                                                    // 30, 31
+    v << ficha(++id, "The Zeta", "Z", 1, "A", "z1"); v << ficha(++id, "Zeta", "Y", 1, "B", "z2"); v << ficha(++id, "Soda Stereo", "C", 1, "C", "s1"); v << ficha(++id, "Soda Estereo", "D", 1, "D", "s2");
+    for (int c = 1; c <= 2; ++c) for (int i = 0; i < 4; ++i) { Pista p = ficha(++id, "Doble", "Dos Discos", i + 1, QString("T%1%2").arg(c).arg(i), QString("Doble/CD%1").arg(c)); p.disco = c; v << p; }
+    const auto a = analizarDuplicados(v, {}, {});
+    const auto de = [&](const QVector<GrupoDuplicado> &g, const QString &n) { for (const auto &x : g) if (x.artista == n || x.nombre == n) return x; return GrupoDuplicado{}; };
+    const auto banda = de(a.albumes, "Banda"), otra = de(a.albumes, "Otra");
+    comprobar(a.albumes.size() == 2, QString("álbumes repetidos: %1").arg(a.albumes.size()));
+    comprobar(banda.copias.size() == 2 && banda.copias[0].titulo.contains("Deluxe") && banda.copias[0].canciones == 7 && banda.seguro, "recomienda la edición de lujo y deja por fuera la versión en vivo");
+    comprobar(otra.copias.size() == 2 && otra.copias[0].formato.contains("FLAC") && otra.seguro, "recomienda la copia sin pérdida: " + (otra.copias.isEmpty() ? QString() : otra.copias[0].formato));
+    comprobar(a.canciones.size() == 1 && a.canciones[0].copias[0].ids[0] == 27 && a.canciones[0].copias[1].ids[0] == 26, QString("canciones repetidas: %1 (ni en vivo, ni de otro álbum, ni dos «Intro» del mismo disco)").arg(a.canciones.size()));
+    comprobar(a.artistas.size() == 2, QString("artistas repetidos: %1 (The Zeta y Zeta, Soda Stereo y Soda Estereo)").arg(a.artistas.size()));
+    comprobar(!a.ids.contains(13) && a.ids.contains(1) && a.ids.contains(6), "resalta solo lo repetido");
+    const auto b = analizarDuplicados(v, {}, {true, true});
+    const auto rep = de(b.canciones, "Repetida");
+    comprobar(rep.copias.size() == 3 && !rep.seguro && !rep.aviso.isEmpty(), "con otros álbumes: avisa que uno quedaría incompleto");
+    comprobar(analizarDuplicados(v, {banda.firma}, {}).albumes.size() == 1, "respeta «no son duplicados»");
+    // De lujo en menor calidad: se recomienda por edición, pero no se marca como segura.
+    QVector<Pista> w; id = 0;
+    for (int i = 0; i < 4; ++i) w << ficha(++id, "B", "D", i + 1, t[i], "B/D");
+    for (int i = 0; i < 5; ++i) w << ficha(++id, "B", "D (Special Edition)", i + 1, t[i], "B/DS", "mp3", 200000, 192000);
+    const auto c = analizarDuplicados(w, {}, {});
+    comprobar(c.albumes.size() == 1 && c.albumes[0].copias[0].titulo.contains("Special") && !c.albumes[0].seguro && c.albumes[0].aviso.contains("calidad"), "edición especial con menor calidad: recomienda y advierte");
+    // Una «de lujo» incompleta no reemplaza a la normal
+    QVector<Pista> x; id = 0;
+    for (int i = 0; i < 5; ++i) x << ficha(++id, "B", "D", i + 1, t[i], "B/D");
+    for (int i = 0; i < 3; ++i) x << ficha(++id, "B", "D (Deluxe)", i + 1, t[i], "B/DL");
+    const auto d = analizarDuplicados(x, {}, {});
+    comprobar(d.albumes.size() == 1 && !d.albumes[0].copias[0].titulo.contains("Deluxe"), "una edición de lujo incompleta no gana");
+    const auto e = emparejar(v.mid(0, 5), v.mid(5, 7));
+    int ambos = 0, solos = 0; for (const auto &[l, r] : e) (l && r ? ambos : solos)++;
+    comprobar(ambos == 5 && solos == 2, "empareja las canciones de dos copias");
+    // Tamaño real
+    QVector<Pista> g; id = 0;
+    for (int ar = 0; ar < 3000; ++ar) for (int al = 0; al < 4; ++al) for (int n = 1; n <= 10; ++n) g << ficha(++id, QString("Artista %1%2").arg(QChar('a' + ar % 26)).arg(ar), QString("Álbum %1").arg(al), n, QString("Tema %1").arg(n), QString("%1/%2").arg(ar).arg(al));
+    for (int i = 0; i < 400; ++i) { Pista p = g[i * 10]; for (int n = 0; n < 10; ++n) { Pista q = g[i * 10 + n]; q.id = ++id; q.ruta = "/otra/" + q.ruta; g << q; } }
+    QElapsedTimer cr; cr.start(); const auto h = analizarDuplicados(g, {}, {});
+    comprobar(h.albumes.size() == 400, QString("124 mil canciones: %1 álbumes repetidos en %2 ms").arg(h.albumes.size()).arg(cr.elapsed())); std::printf("  124 mil canciones analizadas en %lld ms\n", static_cast<long long>(cr.elapsed()));
+}
+
+static void gestion(const QString &) {
+    std::printf("— Borrar, organizar y avisar al celular\n");
+    QTemporaryDir t; const QString db = t.filePath("b.db"), m = t.filePath("Música");
+    qputenv("XDG_DATA_HOME", QFile::encodeName(t.filePath("datos"))); QDir().mkpath(t.filePath("datos"));
+    int hz = 300;
+    const auto crear = [&](const QString &r, const QStringList &et) { QDir().mkpath(QFileInfo(m + "/" + r).absolutePath()); QStringList a{"-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", QString("sine=frequency=%1:duration=3").arg(hz += 7)}; for (const auto &x : et) a << "-metadata" << x; QProcess::execute("ffmpeg", a << m + "/" + r); };
+    const auto poner = [&](const QString &r, const QByteArray &b) { QFile f(m + "/" + r); f.open(QIODevice::WriteOnly); f.write(b); };
+    const auto contar = [&] { int n = 0; QDirIterator i(m, QDir::Files, QDirIterator::Subdirectories); while (i.hasNext()) { i.next(); ++n; } return n; };
+    for (int i = 1; i <= 3; ++i) { crear(QString("a/normal/%1.flac").arg(i), {QString("title=Tema %1").arg(i), "artist=Banda", "album=Disco", QString("track=%1").arg(i), "date=1999"}); crear(QString("a/lujo/%1.flac").arg(i), {QString("title=Tema %1").arg(i), "artist=Banda", "album=Disco (Deluxe Edition)", QString("track=%1").arg(i), "date=1999"}); }
+    crear("a/lujo/4.flac", {"title=Extra", "artist=Banda", "album=Disco (Deluxe Edition)", "track=4", "date=1999"});
+    poner("a/normal/cover.jpg", "foto"); poner("a/normal/1.lrc", "letra"); poner("a/lujo/notas.docx", "importante");
+    crear("fotos/x.mp3", {"title=Suelta", "artist=Otra"}); for (int i = 0; i < 20; ++i) poner(QString("fotos/IMG_%1.jpg").arg(i), "foto");
+    { Biblioteca b(db); b.agregarCarpeta(m); }
+    Explorador ex(db); ex.start(); ex.wait();
+    Biblioteca b(db);
+    const auto de = [&](const QString &r) { return b.idDeRuta(m + "/" + r); };
+    const qint64 n1 = de("a/normal/1.flac"), n2 = de("a/normal/2.flac"), n3 = de("a/normal/3.flac"), l1 = de("a/lujo/1.flac"), l2 = de("a/lujo/2.flac"), l3 = de("a/lujo/3.flac"), fo = de("fotos/x.mp3");
+    const QString ident = b.identidad(); comprobar(ident.size() == 32 && b.identidad() == ident, "la biblioteca tiene identidad propia y estable");
+    const auto an = analizarDuplicados(b.todas(), b.ignorados(), {});
+    comprobar(an.albumes.size() == 1 && an.albumes[0].copias[0].titulo.contains("Deluxe") && an.albumes[0].seguro, "detecta el álbum repetido en archivos reales");
+    const qint64 lista = b.crearLista("Mía"); b.agregarALista(lista, {n1, fo, n2});
+    Borrador bo(db, nullptr); ResultadoBorrado r; QObject::connect(&bo, &Borrador::terminado, &bo, [&](const ResultadoBorrado &x) { r = x; }, Qt::DirectConnection);
+    const auto borrar = [&](const PedidoBorrado &p) { r = {}; bo.empezar(p); bo.wait(); };
+    // Protecciones
+    poner("a/normal/2.flac.tmp", "x"); const QByteArray orig = [&] { QFile f(m + "/a/normal/2.flac"); f.open(QIODevice::ReadOnly); return f.readAll(); }();
+    { QFile f(m + "/a/normal/2.flac"); f.open(QIODevice::Append); f.write("zz"); } borrar({{n2}, {}, true});
+    comprobar(r.borradas.isEmpty() && r.errores.size() == 1 && QFile::exists(m + "/a/normal/2.flac"), "no borra un archivo que cambió: " + r.errores.value(0).section(": ", 1));
+    poner("a/normal/2.flac", orig); QFile::remove(m + "/a/normal/2.flac.tmp");
+    QFile::rename(m + "/a/lujo/1.flac", m + "/a/lujo/oculta"); borrar({{n1}, {{n1, l1}}, true}); comprobar(r.borradas.isEmpty() && QFile::exists(m + "/a/normal/1.flac"), "no borra si falta la copia que se conserva: " + r.errores.value(0).section(": ", 1)); QFile::rename(m + "/a/lujo/oculta", m + "/a/lujo/1.flac");
+    borrar({{n1, l1}, {{n1, l1}}, true}); comprobar(!r.borradas.contains(n1), "no borra las dos copias a la vez"); // l1 no tenía pareja: se borra sola
+    comprobar(r.borradas == QVector<qint64>{l1}, "la otra sí se pidió borrar");
+    // A la papelera, con reemplazo
+    borrar({{n2, n3}, {{n2, l2}, {n3, l3}}, false});
+    comprobar(r.borradas.size() == 2 && r.errores.isEmpty() && !QFile::exists(m + "/a/normal/2.flac") && QDir(t.filePath("datos/Trash/files")).entryList(QDir::Files).contains("2.flac"), "mueve a la papelera y se puede recuperar");
+    comprobar(b.idsDeLista(lista) == QVector<qint64>({n1, fo, l2}), "en las listas, la copia conservada ocupa el lugar de la borrada");
+    borrar({{n1}, {}, true});
+    comprobar(r.borradas.size() == 1 && !QDir(m + "/a/normal").exists() && QDir(m + "/a/lujo").exists(), "retira la carpeta que quedó sin música, con su carátula y su letra");
+    borrar({{fo}, {}, true}); comprobar(r.borradas.size() == 1 && QDir(m + "/fotos").entryList(QDir::Files).size() == 20, "no toca una carpeta con fotos");
+    borrar({{l2, l3, de("a/lujo/4.flac")}, {}, true}); comprobar(r.borradas.size() == 3 && QFile::exists(m + "/a/lujo/notas.docx"), "no toca otros documentos");
+    comprobar(QDir(m).exists(), "la carpeta principal nunca se borra");
+    const auto av = b.borradasDesde(0, 100); comprobar(av.size() == 8 && av[0].id == l1 && av[1].id == n2 && av[1].titulo == "Tema 2" && b.borradasDesde(av[7].n, 10).isEmpty(), QString("quedan %1 avisos para el celular").arg(av.size()));
+    // Cierre inesperado a mitad de un borrado
+    crear("c/1.flac", {"title=C1", "artist=C"}); crear("c/2.flac", {"title=C2", "artist=C"}); ex.start(); ex.wait();
+    const Pista c1 = b.pista(de("c/1.flac")), c2 = b.pista(de("c/2.flac")); b.anunciarBorrado(c1, 0); b.anunciarBorrado(c2, 0); QFile::remove(c1.ruta); b.conciliarBorrados();
+    comprobar(!b.pista(c1.id).id && b.pista(c2.id).id && b.borradasDesde(av[7].n, 10).size() == 1, "un cierre a mitad de camino se resuelve al abrir");
+
+    // Organizar con Ganizor
+    if (Organizador::programa().isEmpty()) { comprobar(false, "falta ganizor"); return; }
+    for (int i = 1; i <= 3; ++i) crear(QString("bajadas/SODA - dynamo [320]/%1 x.mp3").arg(i), {QString("title=Amanecer %1").arg(QChar(96 + i)), "artist=Soda", "album=Dynamo", QString("track=%1").arg(i), "date=1992"});
+    crear("bajadas/ñ raro/sin nada.mp3", {}); ex.start(); ex.wait();
+    const int antes = contar(); const qint64 s1 = de("bajadas/SODA - dynamo [320]/1 x.mp3"); b.agregarALista(lista, {s1});
+    Organizador og; PlanOrganizar pl; QString err; QVector<QPair<QString, QString>> mov; int fin = 0;
+    QObject::connect(&og, &Organizador::simulado, &og, [&](const PlanOrganizar &p) { pl = p; ++fin; }); QObject::connect(&og, &Organizador::fallo, &og, [&](const QString &e) { err = e; ++fin; }); QObject::connect(&og, &Organizador::aplicado, &og, [&](const auto &x, const QString &, bool) { mov = x; ++fin; });
+    og.simular(m, {}); esperar(20000, [&] { return fin == 1; }); comprobar(err.isEmpty() && pl.porMover > 0 && contar() == antes, QString("vista previa: %1 por mover, nada cambió %2").arg(pl.porMover).arg(err));
+    og.aplicar(m, {}); esperar(20000, [&] { return fin == 2; }); const int n = b.cambiarRutas(mov);
+    for (const auto &[de_, a_] : mov) if (qEnvironmentVariableIsSet("DETALLE")) std::printf("    %s → %s\n", qPrintable(de_.mid(m.size())), qPrintable(a_.mid(m.size())));
+    comprobar(QFile::exists(m + "/Soda/Dynamo (1992)/01 - Amanecer a.mp3") && n >= 3 && b.idDeRuta(m + "/Soda/Dynamo (1992)/01 - Amanecer a.mp3") == s1, QString("organiza y cada canción conserva su identidad (%1)").arg(n));
+    const int total = b.total(); ex.start(); ex.wait(); comprobar(b.total() == total && b.pista(s1).id == s1, "una exploración posterior no encuentra nada raro");
+    comprobar(contar() == antes, QString("no se perdió ningún archivo: %1").arg(contar()));
+    mov.clear(); og.deshacer(); esperar(20000, [&] { return fin == 3; }); b.cambiarRutas(mov);
+    comprobar(QFile::exists(m + "/bajadas/SODA - dynamo [320]/1 x.mp3") && de("bajadas/SODA - dynamo [320]/1 x.mp3") == s1, "deshacer devuelve todo a su sitio");
+    og.simular("/usr", {}); esperar(20000, [&] { return fin == 4; }); comprobar(!err.isEmpty(), "se niega a organizar carpetas del sistema: " + err);
+}
+
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     const QString c = argc > 1 ? argv[1] : "/tmp/formatos", cual = argc > 2 ? argv[2] : "";
@@ -332,6 +467,8 @@ int main(int argc, char **argv) {
     if (cual.isEmpty() || cual == "danados") danados(c);
     if (cual.isEmpty() || cual == "senal") senal();
     if (cual.isEmpty() || cual == "biblioteca") biblioteca(c);
+    if (cual.isEmpty() || cual == "duplicados") duplicados();
+    if (cual.isEmpty() || cual == "gestion") gestion(c);
     if (cual.isEmpty() || cual == "motor") motor(c);
     if (cual.isEmpty() || cual == "maltrato") maltrato(c);
     std::printf("\n%d comprobaciones correctas, %d fallas\n", g_bien, g_mal);

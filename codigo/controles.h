@@ -36,6 +36,7 @@ class BotonSeccion : public QAbstractButton {
 public:
     BotonSeccion(Icono i, const QString &texto, QWidget *padre);
     QSize sizeHint() const override { return {150, 32}; }
+    void setCuenta(int n) { if (n != m_cuenta) { m_cuenta = n; update(); } }
 protected:
     void paintEvent(QPaintEvent *) override;
     void enterEvent(QEnterEvent *) override;
@@ -43,6 +44,7 @@ protected:
 private:
     void animar(double a);
     Icono m_icono;
+    int m_cuenta = 0;
     double m_brillo = 0;
     QVariantAnimation m_anim;
 };

@@ -222,7 +222,24 @@ private:
         if (p.camino == "/api/estado") {
             b.tocarDispositivo(disp);
             emit m_srv->dispositivosCambiados();
-            return json({{"nombre", m_srv->nombreEquipo()}, {"version", LUMO_VERSION}, {"canciones", b.total()}, {"direcciones", direcciones()}});
+            return json({{"nombre", m_srv->nombreEquipo()}, {"version", LUMO_VERSION}, {"canciones", b.total()}, {"direcciones", direcciones()}, {"biblioteca", b.identidad()}});
+        }
+        // Lo que se borró a propósito en el computador; el celular retira su copia.
+        if (p.camino == "/api/borradas") {
+            QJsonArray a;
+            const qint64 d0 = valor(p, "desde").toLongLong();
+            qint64 ultimo = d0;
+            const auto v = b.borradasDesde(d0, 500);
+            for (const auto &x : v) {
+                QJsonObject o{{"n", x.n}, {"id", x.id}, {"titulo", x.titulo}, {"artista", x.artista}};
+                if (const Pista t = x.reemplazo ? b.pista(x.reemplazo) : Pista{}; t.id) {
+                    const auto d = Convertidor::destinoPara(t, false);
+                    o["reemplazo"] = QJsonObject{{"id", t.id}, {"titulo", t.titulo}, {"artista", t.artista}, {"albumArtista", t.albumArtista}, {"album", t.album}, {"numero", t.numero}, {"disco", t.disco}, {"duracion", t.duracionMs}, {"tamano", t.tamano}, {"formato", t.formato}, {"extension", d.extension}, {"convertida", d.convertir}};
+                }
+                a.append(o);
+                ultimo = x.n;
+            }
+            return json({{"biblioteca", b.identidad()}, {"borradas", a}, {"ultimo", ultimo}, {"hayMas", v.size() == 500}});
         }
         if (p.camino == "/api/artistas") return grupos(b.artistas(valor(p, "buscar")), "artistas", false);
         if (p.camino == "/api/albumes") return grupos(b.albumes(valor(p, "buscar"), p.q.hasQueryItem("artista") ? valor(p, "artista") + QString("") : QString()), "albumes", true);

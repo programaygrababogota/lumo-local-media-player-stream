@@ -252,6 +252,12 @@ public class Cliente {
         return new ArrayList<>(r.values());
     }
 
+    /** Lo que se borró en el computador después de «desde». Un Lumo anterior a la versión 1.2 no lo sabe: devuelve nulo. */
+    public JSONObject borradas(long desde) throws ErrorRed {
+        try { return consultar("/api/borradas?desde=" + desde); }
+        catch (ErrorRed e) { if (e.codigo == 404) return null; throw e; }
+    }
+
     // ------------------------------------------------------------ catálogo
 
     public static String codificar(String s) {

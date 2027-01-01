@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Une la cola, el motor y la biblioteca. Toda la lógica de reproducción vive aquí.
 #pragma once
+#include "borrado.h"
+#include "duplicados.h"
 #include "modelos.h"
 #include "motor.h"
+#include "organizador.h"
 #include "servidor.h"
 #include <QSettings>
 #include <memory>
@@ -18,6 +21,8 @@ public:
     Cola cola;
     CargadorCaratulas caratulas;
     Explorador explorador;
+    Borrador borrador;
+    Organizador organizador;
     QSettings ajustes;
     Servidor *servidor; // vive en su propio hilo
 
@@ -47,6 +52,18 @@ public:
     void guardarSesion();
     void explorar();
     void avisar(const QString &t, bool error = false);
+    // Borrar y organizar tocan archivos: van de a uno y nunca junto con una exploración.
+    bool ocupado() const { return borrador.isRunning() || organizador.ocupado(); }
+    bool borrar(const PedidoBorrado &p);
+    bool organizar(const QString &carpeta, const OpcionesOrganizar &o, bool aplicar);
+    bool deshacerOrganizar();
+    // Duplicados: se buscan en segundo plano cuando la biblioteca cambia.
+    const Analisis &analisis() const { return m_analisis; }
+    bool analizando() const { return m_analizando; }
+    OpcionesDuplicados opcionesDuplicados() const;
+    void analizar();
+    void ignorarDuplicado(const QString &firma);
+
     bool servidorActivo() const { return ajustes.value("servidor/activo", false).toBool(); }
     int puerto() const { return ajustes.value("servidor/puerto", PUERTO_PREDETERMINADO).toInt(); }
     void activarServidor(bool a);
@@ -58,9 +75,14 @@ signals:
     void volumenCambiado(double v, bool silencio);
     void saltoHecho(qint64 ms);
     void restaurada();
+    void duplicadosCambiados();
+    void borradoTerminado(const ResultadoBorrado &r);
 
 private:
     void preparar();
+    bool libre();
+    void alBorrar(const ResultadoBorrado &r);
+    void volverAPreparar() { m_preparada = 0; if (motor.estado() != Motor::Detenido) preparar(); }
     void alFallar(qint64 ficha, const QString &detalle, int etapa);
     QString archivoSesion() const;
     QThread m_hiloServidor;
@@ -72,4 +94,8 @@ private:
     qint64 m_preparada = 0;
     QTimer m_guardar;
     QString m_base;
+    Analisis m_analisis;
+    std::atomic<bool> m_pararAnalisis{false};
+    bool m_analizando = false, m_analizarOtra = false;
+    QThreadPool m_hilos;
 };

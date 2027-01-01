@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "paginas.h"
 #include "diagnostico.h"
+#include "gestion.h"
 #include "registro.h"
 #include <QApplication>
 #include <QClipboard>
@@ -24,9 +25,18 @@
 #include <QUrl>
 #include <QVBoxLayout>
 
-static QLabel *rotulo(const QString &t, const char *clase, QWidget *p) { auto *l = new QLabel(t, p); l->setObjectName(clase); l->setWordWrap(true); return l; }
-static QPushButton *boton(const QString &t, QWidget *p) { auto *b = new QPushButton(t, p); b->setCursor(Qt::PointingHandCursor); return b; }
+QLabel *rotulo(const QString &t, const char *clase, QWidget *p) { auto *l = new QLabel(t, p); l->setObjectName(clase); l->setWordWrap(true); return l; }
+QPushButton *boton(const QString &t, QWidget *p) { auto *b = new QPushButton(t, p); b->setCursor(Qt::PointingHandCursor); return b; }
 static void limpiar(QLayout *l) { while (QLayoutItem *i = l->takeAt(0)) { if (i->widget()) i->widget()->deleteLater(); if (i->layout()) limpiar(i->layout()); delete i; } }
+
+bool preguntar(QWidget *padre, const QString &titulo, const QString &texto, const QString &aceptar) {
+    QMessageBox m(QMessageBox::Question, titulo, texto, QMessageBox::NoButton, padre);
+    auto *si = m.addButton(aceptar, QMessageBox::AcceptRole);
+    auto *no = m.addButton("Cancelar", QMessageBox::RejectRole);
+    m.setDefaultButton(no); m.setEscapeButton(no);
+    m.exec();
+    return m.clickedButton() == si;
+}
 
 // ---------------------------------------------------------------- tabla
 
@@ -43,6 +53,7 @@ TablaPistas::TablaPistas(Controlador *c, QWidget *p) : QTableView(p), m_c(c), m_
     horizontalHeader()->setMinimumSectionSize(30);
     connect(this, &QTableView::doubleClicked, this, [this](const QModelIndex &i) { m_c->reproducirIds(m_m->ids(), i.row()); });
     connect(c, &Controlador::pistaCambiada, this, [this](const Pista &p) { m_m->setSonando(p.id); });
+    connect(c, &Controlador::duplicadosCambiados, this, [this] { m_m->refrescar(); });
 }
 void TablaPistas::setIds(const QVector<qint64> &ids) {
     m_m->setIds(ids);
@@ -79,6 +90,8 @@ void TablaPistas::menuComun(QMenu &m, Controlador *c, const QVector<qint64> &ids
         if (ok && !n.isEmpty()) protegido("Listas", [&] { agregar(c->bib.crearLista(n)); });
     });
     if (ids.size() == 1) m.addAction("Mostrar en la carpeta", padre, [c, ids] { protegido("Abrir carpeta", [&] { QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(c->bib.pista(ids[0]).ruta).absolutePath())); }); });
+    m.addSeparator();
+    m.addAction(ids.size() == 1 ? "Borrar del disco…" : QString("Borrar del disco (%L1 canciones)…").arg(ids.size()), padre, [c, ids, padre] { confirmarBorrado(padre, c, ids); });
 }
 void TablaPistas::contextMenuEvent(QContextMenuEvent *e) {
     const auto ids = seleccion();
@@ -98,7 +111,8 @@ void TablaPistas::quitarSeleccion() {
 }
 void TablaPistas::keyPressEvent(QKeyEvent *e) {
     if ((e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && currentIndex().isValid()) m_c->reproducirIds(m_m->ids(), currentIndex().row());
-    else if (e->key() == Qt::Key_Delete) quitarSeleccion();
+    else if (e->key() == Qt::Key_Delete && m_lista && !(e->modifiers() & Qt::ShiftModifier)) quitarSeleccion();
+    else if (e->key() == Qt::Key_Delete) { if (const auto ids = seleccion(); !ids.isEmpty()) confirmarBorrado(this, m_c, ids); }
     else if (e->key() == Qt::Key_Space) e->ignore(); // la barra espaciadora es para pausar
     else QTableView::keyPressEvent(e);
 }
@@ -154,7 +168,7 @@ PaginaGrupos::PaginaGrupos(Clase k, Controlador *c, QWidget *p) : Pagina(c, p), 
     auto *l = new QHBoxLayout(this); l->setContentsMargins(4, 4, 4, 4);
     auto *s = new QSplitter(this); s->setHandleWidth(1); s->setChildrenCollapsible(false);
     auto *iz = new QWidget(s); auto *v = new QVBoxLayout(iz); v->setContentsMargins(0, 0, 0, 0);
-    m_l = new QListView(iz); m_g = new ModeloGrupos(this); m_l->setModel(m_g); m_l->setItemDelegate(new DelegadoGrupo(this)); m_l->setUniformItemSizes(true); m_l->setMouseTracking(true);
+    m_l = new QListView(iz); m_g = new ModeloGrupos(this); if (k == Artistas) m_g->setRepetido([c](const Grupo &g) { return c->analisis().nombresArtistas.contains(g.nombre); }); m_l->setModel(m_g); m_l->setItemDelegate(new DelegadoGrupo(this)); m_l->setUniformItemSizes(true); m_l->setMouseTracking(true);
     m_l->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel); m_l->setContextMenuPolicy(Qt::CustomContextMenu); m_l->setMinimumWidth(150);
     v->addWidget(m_l, 1);
     if (k == Listas) { auto *b = boton("Lista nueva…", iz); v->addWidget(b); connect(b, &QPushButton::clicked, this, [this] { bool ok = false; const QString n = QInputDialog::getText(this, "Lista nueva", "Nombre de la lista:", QLineEdit::Normal, {}, &ok).trimmed(); if (ok && !n.isEmpty()) protegido("Listas", [&] { m_c->bib.crearLista(n); refrescar(); }); }); }
@@ -162,6 +176,7 @@ PaginaGrupos::PaginaGrupos(Clase k, Controlador *c, QWidget *p) : Pagina(c, p), 
     s->addWidget(iz); s->addWidget(m_t); s->setStretchFactor(1, 1); s->setSizes({190, 600});
     l->addWidget(s);
     m_vacio = rotulo(k == Listas ? "Crea una lista, o selecciona canciones y elige «Agregar a una lista»." : "Tu música aparecerá aquí cuando agregues una carpeta en «Ajustes».", "tenue", this); m_vacio->setAlignment(Qt::AlignCenter); l->addWidget(m_vacio);
+    connect(c, &Controlador::duplicadosCambiados, m_l->viewport(), qOverload<>(&QWidget::update));
     connect(m_l->selectionModel(), &QItemSelectionModel::currentChanged, this, [this] { mostrar(); });
     connect(m_l, &QListView::doubleClicked, this, [this](const QModelIndex &i) { protegido("Biblioteca", [&] { m_c->reproducirIds(idsDe(m_g->grupo(i.row())), -1); }); });
     connect(m_l, &QWidget::customContextMenuRequested, this, [this](const QPoint &q) {
@@ -174,7 +189,7 @@ PaginaGrupos::PaginaGrupos(Clase k, Controlador *c, QWidget *p) : Pagina(c, p), 
         if (m_k == Listas) {
             m.addSeparator();
             m.addAction("Cambiar el nombre…", this, [this, g] { bool ok = false; const QString n = QInputDialog::getText(this, "Cambiar el nombre", "Nombre de la lista:", QLineEdit::Normal, g.nombre, &ok).trimmed(); if (ok && !n.isEmpty()) protegido("Listas", [&] { m_c->bib.renombrarLista(g.id, n); refrescar(); }); });
-            m.addAction("Eliminar la lista…", this, [this, g] { if (QMessageBox::question(this, "Eliminar la lista", QString("¿Eliminar la lista «%1»? Las canciones no se borran del disco.").arg(g.nombre)) == QMessageBox::Yes) protegido("Listas", [&] { m_c->bib.borrarLista(g.id); refrescar(); }); });
+            m.addAction("Eliminar la lista…", this, [this, g] { if (preguntar(this, "Eliminar la lista", QString("¿Eliminar la lista «%1»? Las canciones no se borran del disco.").arg(g.nombre), "Eliminar")) protegido("Listas", [&] { m_c->bib.borrarLista(g.id); refrescar(); }); });
         }
         m.exec(m_l->viewport()->mapToGlobal(q));
     });
@@ -206,16 +221,17 @@ void PaginaGrupos::refrescar() {
 PaginaAlbumes::PaginaAlbumes(Controlador *c, QWidget *p) : Pagina(c, p) {
     auto *l = new QVBoxLayout(this); l->setContentsMargins(4, 4, 4, 4);
     m_s = new QStackedWidget(this); l->addWidget(m_s);
-    m_l = new QListView(m_s); m_g = new ModeloGrupos(this); m_l->setModel(m_g);
+    m_l = new QListView(m_s); m_g = new ModeloGrupos(this); m_g->setRepetido([c](const Grupo &g) { return c->analisis().claveAlbumes.contains(g.nombre + '\n' + g.detalle); }); m_l->setModel(m_g);
     m_l->setViewMode(QListView::IconMode); m_l->setResizeMode(QListView::Adjust); m_l->setMovement(QListView::Static); m_l->setUniformItemSizes(true); m_l->setLayoutMode(QListView::Batched); m_l->setBatchSize(400);
     m_l->setItemDelegate(new DelegadoAlbum(&c->caratulas, this)); m_l->setMouseTracking(true); m_l->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel); m_l->setContextMenuPolicy(Qt::CustomContextMenu);
     m_l->verticalScrollBar()->setSingleStep(40);
     connect(&c->caratulas, &CargadorCaratulas::lista, m_l->viewport(), qOverload<>(&QWidget::update));
+    connect(c, &Controlador::duplicadosCambiados, m_l->viewport(), qOverload<>(&QWidget::update));
     m_s->addWidget(m_l);
     auto *d = new QWidget(m_s); auto *v = new QVBoxLayout(d); v->setContentsMargins(8, 8, 8, 0);
     auto *h = new QHBoxLayout; m_im = new QLabel(d); m_im->setFixedSize(136, 140);
     auto *tx = new QVBoxLayout; m_titulo = rotulo({}, "titulo", d); m_det = rotulo({}, "tenue", d);
-    auto *bs = new QHBoxLayout; auto *rep = boton("Reproducir el álbum", d), *agr = boton("Agregar a la cola", d), *vol = boton("Volver a los álbumes", d);
+    auto *bs = new QHBoxLayout; auto *rep = boton("Reproducir", d), *agr = boton("A la cola", d), *vol = boton("Volver", d); agr->setToolTip("Agregar el álbum al final de la cola"); vol->setToolTip("Volver a los álbumes");
     bs->addWidget(rep); bs->addWidget(agr); bs->addWidget(vol); bs->addStretch();
     tx->addStretch(); tx->addWidget(m_titulo); tx->addWidget(m_det); tx->addSpacing(6); tx->addLayout(bs); tx->addStretch();
     h->addWidget(m_im); h->addSpacing(8); h->addLayout(tx, 1); v->addLayout(h);
@@ -448,7 +464,7 @@ void PaginaCelular::refrescar() {
             auto *f = new QWidget(m_disp); auto *h = new QHBoxLayout(f); h->setContentsMargins(0, 0, 0, 0);
             h->addWidget(rotulo(QString("%1\nÚltima conexión: %2").arg(x.nombre, x.ultimo), "", f), 1);
             auto *b = boton("Quitar", f); h->addWidget(b); m_disp->layout()->addWidget(f);
-            connect(b, &QPushButton::clicked, this, [this, x] { if (QMessageBox::question(this, "Quitar el celular", QString("«%1» ya no podrá conectarse hasta emparejarlo de nuevo. ¿Quitarlo?").arg(x.nombre)) == QMessageBox::Yes) QMetaObject::invokeMethod(m_c->servidor, [s = m_c->servidor, id = x.id] { s->quitarDispositivo(id); }, Qt::QueuedConnection); });
+            connect(b, &QPushButton::clicked, this, [this, x] { if (preguntar(this, "Quitar el celular", QString("«%1» ya no podrá conectarse hasta emparejarlo de nuevo. ¿Quitarlo?").arg(x.nombre), "Quitar")) QMetaObject::invokeMethod(m_c->servidor, [s = m_c->servidor, id = x.id] { s->quitarDispositivo(id); }, Qt::QueuedConnection); });
         }
     });
 }
@@ -492,7 +508,8 @@ PaginaAjustes::PaginaAjustes(Controlador *c, QWidget *p) : Pagina(c, p) {
     });
     connect(q, &QPushButton::clicked, this, [this] {
         const QString d = m_l->currentIndex().data().toString();
-        if (!d.isEmpty() && QMessageBox::question(this, "Quitar la carpeta", QString("Las canciones de «%1» saldrán de la biblioteca. Los archivos no se tocan. ¿Continuar?").arg(d)) == QMessageBox::Yes) protegido("Carpetas", [&] { m_c->bib.quitarCarpeta(d); refrescar(); m_c->explorador.detener(); m_c->explorador.start(); });
+        if (m_c->ocupado()) return m_c->avisar("Espera a que termine la tarea en curso");
+        if (!d.isEmpty() && preguntar(this, "Quitar la carpeta", QString("Las canciones de «%1» saldrán de la biblioteca. Los archivos no se tocan. ¿Continuar?").arg(d), "Quitar")) protegido("Carpetas", [&] { m_c->bib.quitarCarpeta(d); refrescar(); m_c->explorador.detener(); m_c->explorador.start(); });
     });
     connect(x, &QPushButton::clicked, this, [this] { if (m_c->bib.carpetas().isEmpty()) m_prog->setText("Primero agrega una carpeta."); else { m_prog->setText("Explorando…"); m_c->explorar(); } });
     connect(&c->explorador, &Explorador::avance, this, [this](int r, int n, const QString &d) { m_prog->setText(QString("Explorando: %L1 archivos revisados, %L2 agregados · %3").arg(r).arg(n).arg(d)); });

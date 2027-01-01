@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ventana.h"
+#include "gestion.h"
 #include "registro.h"
 #include <QApplication>
 #include <QCloseEvent>
@@ -14,7 +15,7 @@
 #include <QWindow>
 
 static constexpr int TIT = 36, LAT = 158, CUB = 124, COLA = 272;
-enum { PVisual, PArtistas, PAlbumes, PCanciones, PGeneros, PListas, PSonido, PCelular, PAjustes, PDiagnostico };
+enum { PVisual, PArtistas, PAlbumes, PCanciones, PGeneros, PListas, PSonido, PCelular, PAjustes, PDiagnostico, PDuplicados, POrganizar }; // las nuevas van al final para no cambiar los atajos ni la página guardada
 
 Aviso::Aviso(QWidget *p) : QWidget(p) {
     hide();
@@ -71,9 +72,9 @@ Ventana::Ventana(Controlador *c) : QWidget(nullptr, Qt::Window | Qt::FramelessWi
     m_visual = new PaginaVisual(c, m_pila);
     auto *aj = new PaginaAjustes(c, m_pila);
     m_pag = {m_visual, new PaginaGrupos(PaginaGrupos::Artistas, c, m_pila), new PaginaAlbumes(c, m_pila), new PaginaCanciones(c, m_pila), new PaginaGrupos(PaginaGrupos::Generos, c, m_pila), new PaginaGrupos(PaginaGrupos::Listas, c, m_pila),
-             new PaginaSonido(c, m_pila), new PaginaCelular(c, m_pila), aj, new PaginaDiagnostico(c, m_pila)};
+             new PaginaSonido(c, m_pila), new PaginaCelular(c, m_pila), aj, new PaginaDiagnostico(c, m_pila), new PaginaDuplicados(c, m_pila), new PaginaOrganizar(c, m_pila)};
     m_vieja = QVector<bool>(m_pag.size(), true);
-    const QPair<Icono, const char *> s[] = {{Icono::Visual, "En curso"}, {Icono::Artista, "Artistas"}, {Icono::Album, "Álbumes"}, {Icono::Cancion, "Canciones"}, {Icono::Genero, "Géneros"}, {Icono::Lista, "Listas"}, {Icono::Ecualizador, "Sonido"}, {Icono::Celular, "Mi celular"}, {Icono::Ajustes, "Ajustes"}, {Icono::Diagnostico, "Diagnóstico"}};
+    const QPair<Icono, const char *> s[] = {{Icono::Visual, "En curso"}, {Icono::Artista, "Artistas"}, {Icono::Album, "Álbumes"}, {Icono::Cancion, "Canciones"}, {Icono::Genero, "Géneros"}, {Icono::Lista, "Listas"}, {Icono::Ecualizador, "Sonido"}, {Icono::Celular, "Mi celular"}, {Icono::Ajustes, "Ajustes"}, {Icono::Diagnostico, "Diagnóstico"}, {Icono::Duplicados, "Duplicados"}, {Icono::Organizar, "Organizar"}};
     for (int i = 0; i < m_pag.size(); ++i) {
         m_pila->addWidget(m_pag[i]);
         auto *b = new BotonSeccion(s[i].first, QString::fromUtf8(s[i].second), this);
@@ -81,6 +82,7 @@ Ventana::Ventana(Controlador *c) : QWidget(nullptr, Qt::Window | Qt::FramelessWi
         connect(b, &QAbstractButton::clicked, this, [this, i] { irA(i); });
     }
     connect(aj, &PaginaAjustes::pielElegida, this, &Ventana::elegirPiel);
+    connect(c, &Controlador::duplicadosCambiados, this, [this] { m_sec[PDuplicados]->setCuenta(m_c->analisis().total()); });
 
     m_cola = new QListView(this); m_cola->setModel(&c->cola); m_cola->setItemDelegate(new DelegadoCola(this)); m_cola->setUniformItemSizes(true); m_cola->setMouseTracking(true);
     m_cola->setSelectionMode(QAbstractItemView::ExtendedSelection); m_cola->setDragDropMode(QAbstractItemView::DragDrop); m_cola->setDefaultDropAction(Qt::MoveAction); m_cola->setDropIndicatorShown(true); m_cola->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel); m_cola->setContextMenuPolicy(Qt::CustomContextMenu); m_cola->setAccessibleName("Cola de reproducción");
@@ -103,7 +105,7 @@ Ventana::Ventana(Controlador *c) : QWidget(nullptr, Qt::Window | Qt::FramelessWi
     connect(m_rep, &QAbstractButton::clicked, this, [this] { m_c->cola.setRepeticion(Cola::Repeticion((int(m_c->cola.repeticion()) + 1) % 3)); mostrarEstado(); });
     connect(m_mudo, &QAbstractButton::clicked, this, [this] { m_c->setSilencio(!m_c->silencio()); });
     connect(m_eq, &QAbstractButton::clicked, this, [this] { auto a = m_c->ecualizador(); a.activo = !a.activo; m_c->setEcualizador(a); m_pag[PSonido]->refrescar(); mostrarEstado(); });
-    connect(m_verCola, &QAbstractButton::clicked, this, [this] { m_colaVisible = !m_colaVisible; m_animCola.stop(); m_animCola.setStartValue(m_anchoCola); m_animCola.setEndValue(m_colaVisible ? 1.0 : 0.0); m_animCola.start(); mostrarEstado(); });
+    connect(m_verCola, &QAbstractButton::clicked, this, [this] { bool &v = enGestion() ? m_colaEnGestion : m_colaVisible; v = !v; moverCola(); });
     connect(m_avance, &Deslizador::soltado, this, [this](double v) { m_c->buscar(qint64(v)); });
     connect(m_vol, &Deslizador::cambiado, this, [this](double v) { m_c->setVolumen(v); });
     connect(c, &Controlador::volumenCambiado, this, [this](double v, bool) { m_vol->setValor(v); mostrarEstado(); });
@@ -171,10 +173,21 @@ void Ventana::atajos() {
     connect(q, &QShortcut::activated, this, [this] { QVector<int> f; for (const auto &i : m_cola->selectionModel()->selectedIndexes()) f << i.row(); m_c->cola.quitar(f); });
 }
 
+// Comparar y organizar necesitan espacio: ahí la cola se recoge, salvo que se pida verla.
+bool Ventana::enGestion() const { const int i = m_pila->currentIndex(); return (i == PDuplicados || i == POrganizar) && width() < 1500; }
+void Ventana::moverCola() {
+    const double d = (enGestion() ? m_colaEnGestion : m_colaVisible) ? 1.0 : 0.0;
+    mostrarEstado();
+    if (std::abs((m_animCola.state() == QAbstractAnimation::Running ? m_animCola.endValue().toDouble() : m_anchoCola) - d) < 0.01) return;
+    if (!isVisible()) { m_anchoCola = d; distribuir(); return; }
+    m_animCola.stop(); m_animCola.setStartValue(m_anchoCola); m_animCola.setEndValue(d); m_animCola.start();
+}
+
 void Ventana::irA(int i) {
     i = std::clamp(i, 0, int(m_pag.size()) - 1);
     m_sec[i]->setChecked(true);
     m_pila->setCurrentIndex(i);
+    moverCola();
     if (m_pag[i]->admiteBusqueda() && !m_buscar->text().isEmpty()) { m_vieja[i] = false; m_pag[i]->buscar(m_buscar->text()); }
     else if (m_vieja[i]) { m_vieja[i] = false; m_pag[i]->admiteBusqueda() ? m_pag[i]->buscar({}) : m_pag[i]->refrescar(); }
     // Si se borró la búsqueda, la página se relee la próxima vez.
@@ -218,7 +231,9 @@ void Ventana::distribuir() {
     }
     m_buscar->setGeometry(x - 236, 6, 224, 24);
     int y = TIT + 10;
-    for (int i = 0; i < m_sec.size(); ++i) { if (i == PSonido) y += 14; m_sec[i]->setGeometry(8, y, LAT - 8, 31); y += 33; }
+    static const int orden[] = {PVisual, PArtistas, PAlbumes, PCanciones, PGeneros, PListas, PDuplicados, POrganizar, PSonido, PCelular, PAjustes, PDiagnostico};
+    const int paso = std::clamp((h - TIT - CUB - 10 - 24) / 12, 28, 33);
+    for (int i : orden) { if (i == PDuplicados || i == PSonido) y += 8; m_sec[i]->setGeometry(8, y, LAT - 8, paso - 2); y += paso; }
     const int ac = int(COLA * m_anchoCola), xc = w - 12 - ac;
     m_pila->setGeometry(LAT + 5, TIT + 9, (ac ? xc - 8 : w - 12) - LAT - 9, h - TIT - CUB - 18);
     if (cola) {
@@ -361,7 +376,7 @@ void Ventana::mostrarEstado() {
     const auto r = m_c->cola.repeticion();
     m_rep->setAcento(r != Cola::Nada); m_rep->setIcono(r == Cola::Una ? Icono::RepetirUna : Icono::Repetir); m_rep->setToolTip(r == Cola::Una ? "Repetir: una canción" : r == Cola::Todo ? "Repetir: toda la cola" : "Repetir: no");
     m_mudo->setIcono(m_c->silencio() ? Icono::Silencio : Icono::Altavoz); m_mudo->setToolTip(m_c->silencio() ? "Volver a oír" : "Silenciar"); m_vol->setValor(m_c->volumen());
-    m_eq->setAcento(m_c->ecualizador().activo); m_verCola->setAcento(m_colaVisible);
+    m_eq->setAcento(m_c->ecualizador().activo); m_verCola->setAcento(enGestion() ? m_colaEnGestion : m_colaVisible);
     m_led->setMovimiento(suena && !isMinimized());
     m_avance->setEnabled(e != Motor::Detenido);
     // Sin música en marcha o minimizado, este reloj se detiene.

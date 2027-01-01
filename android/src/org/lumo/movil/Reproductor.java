@@ -87,6 +87,20 @@ public class Reproductor extends Service implements AudioManager.OnAudioFocusCha
         if (yo != null) yo.prepararSiguiente();
         Aplicacion.yo.avisar(0, null);
     }
+    /** Saca de la cola lo que se borró en el computador, o pone en su lugar la copia conservada. */
+    static void sustituir(java.util.Map<Long, Cancion> cambios) {
+        boolean toco = false;
+        for (int i = cola.size() - 1; i >= 0; i--) {
+            long id = cola.get(i).id;
+            if (!cambios.containsKey(id) || i == indice && yo != null && yo.mp != null) continue; // la que suena termina en paz
+            Cancion n = cambios.get(id); toco = true;
+            if (n != null) cola.set(i, n); else { cola.remove(i); if (i < indice) indice--; }
+        }
+        if (ordenOriginal != null) for (int i = ordenOriginal.size() - 1; i >= 0; i--) if (cambios.containsKey(ordenOriginal.get(i).id) && ordenOriginal.get(i) != actual()) { Cancion n = cambios.get(ordenOriginal.get(i).id); if (n != null) ordenOriginal.set(i, n); else ordenOriginal.remove(i); }
+        if (indice >= cola.size()) indice = cola.size() - 1;
+        if (toco) { if (yo != null) yo.prepararSiguiente(); Aplicacion.yo.avisar(0, null); }
+    }
+    static void vaciar() { cola.clear(); ordenOriginal = null; indice = -1; if (yo != null) yo.detener(); Aplicacion.yo.avisar(0, null); }
     static Cancion actual() { return indice >= 0 && indice < cola.size() ? cola.get(indice) : null; }
     static boolean suena() { return yo != null && yo.quiereSonar; }
     static boolean cargando() { return yo != null && yo.quiereSonar && !yo.listo; }

@@ -8,6 +8,7 @@
 #include <QPainter>
 #include <QUrl>
 
+const QSet<qint64> *ModeloPistas::repetidas = nullptr;
 void ModeloPistas::setIds(const QVector<qint64> &ids) { beginResetModel(); m_ids = ids; m_paginas.clear(); endResetModel(); }
 Pista ModeloPistas::pistaEn(int f) const {
     if (f < 0 || f >= m_ids.size()) return {};
@@ -32,9 +33,11 @@ QVariant ModeloPistas::data(const QModelIndex &i, int rol) const {
     const bool suena = m_sonando && m_ids[i.row()] == m_sonando;
     if (rol == Qt::FontRole && suena) { QFont f; f.setBold(true); return f; }
     if (rol == Qt::ForegroundRole && suena) return piel().texto.lightness() > 150 ? piel().acento2 : piel().acento;
+    const bool rep = i.column() == Titulo && repetidas && repetidas->contains(m_ids[i.row()]);
+    if (rol == Qt::DecorationRole && rep) return icono(Icono::Duplicados, QColor("#f0902a"), 14);
     if (rol != Qt::DisplayRole && rol != Qt::ToolTipRole) return {};
     const Pista p = pistaEn(i.row());
-    if (rol == Qt::ToolTipRole) return i.column() == Titulo ? p.ruta : QVariant();
+    if (rol == Qt::ToolTipRole) return i.column() == Titulo ? (rep ? "Posible duplicado: compáralo en «Duplicados»\n" : "") + p.ruta : QVariant();
     switch (i.column()) {
     case Numero: return p.numero ? QString::number(p.numero) : QString();
     case Titulo: return p.id ? p.titulo : QString("(ya no está en la biblioteca)");
@@ -122,6 +125,12 @@ void Cola::quitar(QVector<int> f) {
         i = j + 1;
     }
     emit ordenCambiado();
+}
+void Cola::cambiarIds(const QHash<qint64, qint64> &n) {
+    if (n.isEmpty()) return;
+    for (qint64 &id : m_ids) id = n.value(id, id);
+    m_sonando = n.value(m_sonando, m_sonando);
+    olvidar();
 }
 void Cola::vaciar() { reemplazar({}, -1); }
 void Cola::revolver() {
@@ -217,7 +226,8 @@ QVariant ModeloGrupos::data(const QModelIndex &i, int rol) const {
     if (rol == Qt::DisplayRole) return g.nombre;
     if (rol == Qt::UserRole) return g.detalle;
     if (rol == Qt::UserRole + 1) return g.ejemplo;
-    if (rol == Qt::ToolTipRole) return g.nombre + "\n" + g.detalle;
+    if (rol == Qt::UserRole + 2) return m_rep && m_rep(g);
+    if (rol == Qt::ToolTipRole) return g.nombre + "\n" + g.detalle + (m_rep && m_rep(g) ? "\nPosible duplicado: compáralo en «Duplicados»" : "");
     return {};
 }
 
@@ -286,7 +296,9 @@ void DelegadoGrupo::paint(QPainter *p, const QStyleOptionViewItem &o, const QMod
     p->save();
     p->setFont(o.font);
     pintarSeleccion(p, o.rect, sel, o.state & QStyle::State_MouseOver);
-    dosLineas(p, QRectF(o.rect).adjusted(12, 2, -8, -2), i.data().toString(), i.data(Qt::UserRole).toString(), sel ? QColor(Qt::white) : k.texto, sel ? QColor(255, 255, 255, 200) : k.tenue, false);
+    const bool rep = i.data(Qt::UserRole + 2).toBool();
+    if (rep) pintarIcono(*p, Icono::Duplicados, QRectF(o.rect.right() - 24, o.rect.center().y() - 7, 15, 15), sel ? QColor(Qt::white) : QColor("#f0902a"));
+    dosLineas(p, QRectF(o.rect).adjusted(12, 2, rep ? -28 : -8, -2), i.data().toString(), i.data(Qt::UserRole).toString(), sel ? QColor(Qt::white) : k.texto, sel ? QColor(255, 255, 255, 200) : k.tenue, false);
     p->restore();
 }
 void pintarCaratula(QPainter &p, const QRectF &r, const QPixmap *m) {
@@ -322,6 +334,12 @@ void DelegadoAlbum::paint(QPainter *p, const QStyleOptionViewItem &o, const QMod
     pintarSeleccion(p, o.rect, sel, o.state & QStyle::State_MouseOver);
     const QRectF r(o.rect.left() + (o.rect.width() - 122) / 2.0, o.rect.top() + 10, 122, 122);
     pintarCaratula(*p, r, m_c->pedir(i.data(Qt::UserRole + 1).toLongLong()));
+    if (i.data(Qt::UserRole + 2).toBool()) {
+        // Etiqueta en la esquina de la carátula
+        const QRectF e(r.right() - 66, r.top() + 6, 72, 18);
+        pintarPildora(*p, e, 9, QColor("#f0902a"), 0, false);
+        QFont f = o.font; f.setPixelSize(10); f.setBold(true); p->setFont(f); p->setPen(Qt::white); p->drawText(e, Qt::AlignCenter, "Repetido"); p->setFont(o.font);
+    }
     dosLineas(p, QRectF(o.rect.left() + 10, r.bottom() + 9, o.rect.width() - 20, 34), i.data().toString(), i.data(Qt::UserRole).toString(), sel ? QColor(Qt::white) : k.texto, sel ? QColor(255, 255, 255, 200) : k.tenue, true);
     p->restore();
 }

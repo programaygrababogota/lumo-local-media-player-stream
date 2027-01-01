@@ -28,7 +28,7 @@ int indicePiel();
 QString hojaDeEstilo(const Piel &p);
 
 enum class Icono { Reproducir, Pausa, Detener, Anterior, Siguiente, Aleatorio, Repetir, RepetirUna, Altavoz, Silencio, Cerrar, Minimizar, Maximizar, Compacto, Ecualizador,
-                   Visual, Artista, Album, Cancion, Genero, Lista, Celular, Ajustes, Diagnostico, PantallaCompleta, Izquierda, Derecha, Cola, Buscar };
+                   Visual, Artista, Album, Cancion, Genero, Lista, Celular, Ajustes, Diagnostico, PantallaCompleta, Izquierda, Derecha, Cola, Buscar, Duplicados, Organizar };
 // Dibujo del icono dentro del rectángulo, en vectores.
 void pintarIcono(QPainter &p, Icono i, const QRectF &r, const QColor &c);
 QIcon icono(Icono i, const QColor &c, int lado = 20);

@@ -7,7 +7,7 @@ falla() { echo; echo "✘ No se pudo instalar (línea $1). Copia el texto de arr
 trap 'falla $LINENO' ERR
 if [ "$(id -u)" = 0 ]; then echo "Ejecútalo como tu usuario normal, sin sudo: pedirá la contraseña cuando haga falta."; exit 1; fi
 if command -v pacman >/dev/null; then
-  sudo pacman -S --needed --noconfirm base-devel cmake pkgconf qt6-base ffmpeg libpulse sqlite
+  sudo pacman -S --needed --noconfirm base-devel cmake pkgconf qt6-base ffmpeg libpulse sqlite taglib
   T="$(mktemp -d)"
   BUILDDIR="$T/compilar" PKGDEST="$T/paquete" makepkg -sf --noconfirm
   if pacman -Q cromo-reproductor >/dev/null 2>&1; then
@@ -19,7 +19,7 @@ if command -v pacman >/dev/null; then
   sudo pacman -U --noconfirm "$T"/paquete/lumo-reproductor-*.pkg.tar*
   rm -rf "$T"
 else
-  for p in cmake pkg-config c++; do command -v $p >/dev/null || { echo "Falta «$p». En Ubuntu: sudo apt install build-essential cmake pkg-config qt6-base-dev libqt6sql6-sqlite libavformat-dev libavcodec-dev libswresample-dev libpulse-dev ffmpeg"; exit 1; }; done
+  for p in cmake pkg-config c++; do command -v $p >/dev/null || { echo "Falta «$p». En Ubuntu: sudo apt install build-essential cmake pkg-config qt6-base-dev libqt6sql6-sqlite libavformat-dev libavcodec-dev libswresample-dev libpulse-dev libtagc0-dev ffmpeg"; exit 1; }; done
   cmake -S . -B compilacion -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/.local"
   cmake --build compilacion -j"$(nproc)"
   cmake --install compilacion

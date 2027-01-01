@@ -39,6 +39,8 @@ protected:
     void dropEvent(QDropEvent *) override;
 private:
     void distribuir();
+    bool enGestion() const;
+    void moverCola();
     void mostrarPista(const Pista &p);
     void mostrarEstado();
     void latido();
@@ -68,7 +70,7 @@ private:
     Aviso *m_aviso;
     QTimer m_t, m_tBusca;
     QPixmap m_fondo;
-    bool m_compacto = false, m_colaVisible = true;
+    bool m_compacto = false, m_colaVisible = true, m_colaEnGestion = false;
     double m_anchoCola = 1; // 0 cerrada, 1 abierta
     QVariantAnimation m_animCola, m_animTam;
     QRect m_antes;

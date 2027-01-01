@@ -11,11 +11,12 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QUrl>
+#include <malloc.h>
 
 static QString archivoAjustes() { return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/lumo/lumo.conf"; }
 
 Controlador::Controlador(const QString &base, QObject *p)
-    : QObject(p), bib(base), cola(&bib, nullptr), caratulas(&bib, nullptr), explorador(base), ajustes(archivoAjustes(), QSettings::IniFormat), m_base(base) {
+    : QObject(p), bib(base), cola(&bib, nullptr), caratulas(&bib, nullptr), explorador(base), borrador(base, nullptr), ajustes(archivoAjustes(), QSettings::IniFormat), m_base(base) {
     if (ajustes.status() != QSettings::NoError) {
         // Un archivo de ajustes ilegible no debe impedir que el programa abra.
         Registro::error("Ajustes", "El archivo de ajustes estaba dañado; se usan los valores iniciales");
@@ -48,8 +49,24 @@ Controlador::Controlador(const QString &base, QObject *p)
     connect(&explorador, &Explorador::terminado, this, [this](int t, int n, int q, int f) {
         emit bibliotecaCambiada();
         cola.olvidar();
+        if (n || q || m_analisis.total() == 0) analizar();
         if (n || q || f) avisar(QString("Biblioteca actualizada: %1 canciones, %2 nuevas o modificadas, %3 retiradas%4").arg(t).arg(n).arg(q).arg(f ? QString(", %1 archivos dañados omitidos").arg(f) : QString()), f > 0);
     });
+    protegido("Borrar canciones", [&] { bib.conciliarBorrados(); });
+    qRegisterMetaType<ResultadoBorrado>();
+    ModeloPistas::repetidas = &m_analisis.ids;
+    m_hilos.setMaxThreadCount(1);
+    connect(&borrador, &Borrador::terminado, this, [this](const ResultadoBorrado &r) { borrador.wait(); protegido("Borrar canciones", [&] { alBorrar(r); }); });
+    connect(&organizador, &Organizador::aplicado, this, [this](const QVector<QPair<QString, QString>> &movidas, const QString &, bool) {
+        protegido("Organizar", [&] { bib.cambiarRutas(movidas); });
+        cola.limpiarFallidas();
+        cola.olvidar();
+        volverAPreparar();
+        emit bibliotecaCambiada();
+        explorar();
+    });
+    connect(&organizador, &Organizador::simulado, this, [this] { explorar(); });
+    connect(&organizador, &Organizador::fallo, this, [this] { explorar(); });
     m_guardar.setSingleShot(true);
     m_guardar.setInterval(3000);
     connect(&m_guardar, &QTimer::timeout, this, &Controlador::guardarSesion);
@@ -62,6 +79,10 @@ Controlador::Controlador(const QString &base, QObject *p)
 Controlador::~Controlador() {
     guardarSesion();
     explorador.detener();
+    borrador.detener();
+    m_pararAnalisis = true;
+    m_hilos.waitForDone();
+    ModeloPistas::repetidas = nullptr;
     QMetaObject::invokeMethod(servidor, [s = servidor] { delete s; }, Qt::BlockingQueuedConnection);
     m_hiloServidor.quit();
     m_hiloServidor.wait();
@@ -242,7 +263,7 @@ void Controlador::restaurar() {
 }
 
 void Controlador::explorar() {
-    if (explorador.isRunning() || bib.carpetas().isEmpty()) return;
+    if (explorador.isRunning() || ocupado() || bib.carpetas().isEmpty()) return;
     explorador.start(QThread::LowPriority);
 }
 
@@ -251,3 +272,67 @@ void Controlador::activarServidor(bool a) {
     const int p = puerto();
     QMetaObject::invokeMethod(servidor, [s = servidor, a, p] { a ? s->iniciar(p) : s->detener(); }, Qt::QueuedConnection);
 }
+
+// ---------------------------------------------------------------- borrar, organizar y duplicados
+
+bool Controlador::libre() {
+    if (ocupado()) { avisar("Espera a que termine la tarea en curso"); return false; }
+    explorador.detener();
+    return true;
+}
+bool Controlador::borrar(const PedidoBorrado &p) {
+    if (p.ids.isEmpty() || !libre()) return false;
+    borrador.empezar(p);
+    return true;
+}
+void Controlador::alBorrar(const ResultadoBorrado &r) {
+    if (!r.borradas.isEmpty()) {
+        // En la cola, la copia conservada sigue en el lugar de la borrada.
+        cola.cambiarIds(r.reemplazos);
+        const QSet<qint64> fuera(r.borradas.begin(), r.borradas.end());
+        const bool sonaba = motor.estado() != Motor::Detenido && fuera.contains(cola.idEn(cola.actual()));
+        const bool pausa = motor.estado() == Motor::EnPausa;
+        qint64 sigue = 0;
+        if (sonaba) for (int f = cola.actual() + 1; f < cola.rowCount() && !sigue; ++f) if (!fuera.contains(cola.idEn(f))) sigue = cola.ficha(f);
+        QVector<int> filas;
+        for (int f = 0; f < cola.rowCount(); ++f) if (fuera.contains(cola.idEn(f))) filas << f;
+        if (!filas.isEmpty()) cola.quitar(filas);
+        cola.olvidar();
+        if (sonaba) { if (sigue) reproducirFila(cola.filaDe(sigue), 0, pausa); else motor.detener(); }
+        else if (const qint64 n = r.reemplazos.value(m_pista.id)) { m_pista = bib.pista(n); emit pistaCambiada(m_pista); volverAPreparar(); }
+        else volverAPreparar();
+        emit bibliotecaCambiada();
+        analizar();
+        m_guardar.start();
+    }
+    const auto n = r.borradas.size();
+    QString t = n ? QString("%L1 %2. Espacio %3: %4").arg(n).arg(r.definitivo ? (n == 1 ? "canción borrada" : "canciones borradas") : (n == 1 ? "canción movida a la papelera" : "canciones movidas a la papelera"), r.definitivo ? "liberado" : "que se libera al vaciarla", tamanoTexto(r.bytes)) : QString("No se borró ninguna canción");
+    if (!r.errores.isEmpty()) t += QString(". %1 sin borrar: %2").arg(r.errores.size()).arg(r.errores[0].section(": ", 1));
+    avisar(t, !r.errores.isEmpty());
+    emit borradoTerminado(r);
+}
+bool Controlador::organizar(const QString &c, const OpcionesOrganizar &o, bool aplicar) {
+    if (!libre()) return false;
+    aplicar ? organizador.aplicar(c, o) : organizador.simular(c, o);
+    return true;
+}
+bool Controlador::deshacerOrganizar() { if (!libre()) return false; organizador.deshacer(); return true; }
+
+OpcionesDuplicados Controlador::opcionesDuplicados() const { return {ajustes.value("duplicados/versiones", false).toBool(), ajustes.value("duplicados/otrosAlbumes", false).toBool()}; }
+void Controlador::analizar() {
+    if (m_analizando) { m_analizarOtra = true; m_pararAnalisis = true; return; }
+    m_analizando = true; m_analizarOtra = false; m_pararAnalisis = false;
+    emit duplicadosCambiados();
+    m_hilos.start([this, o = opcionesDuplicados()] {
+        auto a = std::make_shared<Analisis>();
+        protegido("Buscar duplicados", [&] { Biblioteca b(m_base); *a = analizarDuplicados(b.todas(), b.ignorados(), o, &m_pararAnalisis); });
+        malloc_trim(0); // la lista completa solo se necesita durante el análisis
+        QMetaObject::invokeMethod(this, [this, a] {
+            m_analizando = false;
+            if (m_analizarOtra) return analizar();
+            m_analisis = std::move(*a);
+            emit duplicadosCambiados();
+        }, Qt::QueuedConnection);
+    }, -1);
+}
+void Controlador::ignorarDuplicado(const QString &f) { protegido("Duplicados", [&] { bib.ignorarDuplicado(f); analizar(); }); }

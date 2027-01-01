@@ -4,6 +4,8 @@
 #include <QHash>
 #include <QImage>
 #include <QObject>
+#include <QPair>
+#include <QSet>
 #include <QSqlDatabase>
 #include <QStringList>
 #include <QThread>
@@ -21,6 +23,7 @@ Q_DECLARE_METATYPE(Pista)
 struct Grupo { QString nombre, detalle; int cantidad = 0; qint64 ejemplo = 0; qint64 id = 0; };
 
 QString normalizar(const QString &s); // minúsculas y sin tildes, para buscar y ordenar
+QString tamanoTexto(qint64 bytes);
 QString duracionTexto(qint64 ms);
 const QStringList &extensionesAudio();
 bool esAudio(const QString &ruta);
@@ -73,6 +76,22 @@ public:
     void tocarDispositivo(qint64 id);
     QVector<Dispositivo> dispositivos() const;
     void quitarDispositivo(qint64 id);
+
+    // ---- Borrado: cada canción borrada a propósito deja constancia, para que el celular borre su copia.
+    struct Borrada { qint64 n, id; QString titulo, artista; qint64 reemplazo; };
+    QString identidad();                                       // distingue esta biblioteca de cualquier otra
+    qint64 anunciarBorrado(const Pista &p, qint64 reemplazo);  // antes de tocar el archivo
+    void confirmarBorrado(qint64 n);                           // el archivo ya no está
+    void cancelarBorrado(qint64 n);
+    void conciliarBorrados();                                  // termina lo que un cierre inesperado dejó a medias
+    QVector<Borrada> borradasDesde(qint64 n, int cuantas) const;
+    // Los archivos cambiaron de lugar: conservan identidad, listas y copia en el celular.
+    int cambiarRutas(const QVector<QPair<QString, QString>> &movidas);
+
+    void ignorarDuplicado(const QString &firma);
+    void olvidarIgnorados();
+    QSet<QString> ignorados() const;
+    QVector<Pista> todas() const;
 
     QSqlDatabase &base() { return m_db; }
     static Pista leerArchivo(const QString &ruta);
