@@ -2,6 +2,7 @@
 // Une la cola, el motor y la biblioteca. Toda la lógica de reproducción vive aquí.
 #pragma once
 #include "borrado.h"
+#include "corrector.h"
 #include "duplicados.h"
 #include "modelos.h"
 #include "motor.h"
@@ -23,6 +24,7 @@ public:
     Explorador explorador;
     Borrador borrador;
     Organizador organizador;
+    Corrector corrector;
     QSettings ajustes;
     Servidor *servidor; // vive en su propio hilo
 
@@ -53,10 +55,12 @@ public:
     void explorar();
     void avisar(const QString &t, bool error = false);
     // Borrar y organizar tocan archivos: van de a uno y nunca junto con una exploración.
-    bool ocupado() const { return borrador.isRunning() || organizador.ocupado(); }
+    bool ocupado() const { return borrador.isRunning() || organizador.ocupado() || corrector.ocupado(); }
     bool borrar(const PedidoBorrado &p);
     bool organizar(const QString &carpeta, const OpcionesOrganizar &o, bool aplicar);
     bool deshacerOrganizar();
+    bool corregir(const QString &carpeta, const OpcionesCorregir &o, bool aplicar);
+    bool deshacerCorregir();
     // Duplicados: se buscan en segundo plano cuando la biblioteca cambia.
     const Analisis &analisis() const { return m_analisis; }
     bool analizando() const { return m_analizando; }
@@ -82,6 +86,7 @@ private:
     void preparar();
     bool libre();
     void alBorrar(const ResultadoBorrado &r);
+    void alMover(const QVector<QPair<QString, QString>> &movidas);
     void volverAPreparar() { m_preparada = 0; if (motor.estado() != Motor::Detenido) preparar(); }
     void alFallar(qint64 ficha, const QString &detalle, int etapa);
     QString archivoSesion() const;

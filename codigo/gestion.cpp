@@ -382,7 +382,7 @@ void PaginaDuplicados::mostrar() {
         const auto esRecomendada = [&](const Copia &c) { if (art || !vigente) return false; for (qint64 id : c.ids) if (vigente->copias[0].ids.contains(id)) return true; return false; };
         m_ta->setCopia(&a, &b, x->clase, esRecomendada(a) ? "Recomendada" : QString());
         m_tb->setCopia(&b, &a, x->clase, esRecomendada(b) ? "Recomendada" : QString());
-        m_aviso->setText(!vigente ? QString("Con lo que borraste, esto ya no cuenta como repetido. Elige otro de la lista cuando termines.") : art ? x->motivo + ". " + x->aviso + ". Para unir los nombres usa «Organizar» con «Corregir etiquetas»." : x->motivo + ". " + (x->aviso.isEmpty() ? QString("La recomendada contiene todo lo de la otra") : x->aviso) + ".");
+        m_aviso->setText(!vigente ? QString("Con lo que borraste, esto ya no cuenta como repetido. Elige otro de la lista cuando termines.") : art ? x->motivo + ". " + x->aviso + ". Para unir los nombres usa la página «Nombres»." : x->motivo + ". " + (x->aviso.isEmpty() ? QString("La recomendada contiene todo lo de la otra") : x->aviso) + ".");
         rotularBotones();
         const int y = m_t->verticalScrollBar()->value();
         m_m->poner(m_c->bib.pistas(a.ids), m_c->bib.pistas(b.ids));
@@ -518,5 +518,148 @@ void PaginaOrganizar::refrescar() {
         const QString x = m_carpeta->currentText();
         m_carpeta->blockSignals(true); m_carpeta->clear(); m_carpeta->addItems(n); m_carpeta->setCurrentIndex(std::max(0, int(n.indexOf(x)))); m_carpeta->blockSignals(false);
         if (!m_c->organizador.ocupado()) { m_listo = false; estado(false, "Empieza por la vista previa: muestra los cambios sin mover nada."); }
+    });
+}
+
+// ---------------------------------------------------------------- nombres
+
+QVariant ModeloFilas::data(const QModelIndex &i, int rol) const {
+    if (!i.isValid()) return {};
+    const Fila &f = m_f[i.row()];
+    if (rol == Qt::DisplayRole) return f.celdas.value(i.column());
+    if (rol == Qt::ToolTipRole) return f.ayuda;
+    if (rol == Qt::ForegroundRole && f.resaltada) return piel().panel.lightness() > 128 ? QColor("#b45a00") : QColor("#ffb45c");
+    return {};
+}
+QVariant ModeloFilas::headerData(int s, Qt::Orientation o, int rol) const {
+    if (o == Qt::Horizontal && rol == Qt::DisplayRole) return m_t.value(s);
+    if (o == Qt::Horizontal && rol == Qt::TextAlignmentRole) return QVariant(Qt::AlignLeft | Qt::AlignVCenter);
+    return {};
+}
+
+static const char *PRIMERO_VISTA = "Empieza por la vista previa: muestra los cambios sin tocar nada.";
+
+PaginaNombres::PaginaNombres(Controlador *c, QWidget *p) : Pagina(c, p) {
+    auto *l = new QVBoxLayout(this); l->setContentsMargins(14, 10, 14, 10); l->setSpacing(7);
+    l->addWidget(rotulo("Corregir nombres", "titulo", this));
+    l->addWidget(rotulo("Namizor corrige los nombres de artistas, álbumes y canciones. «Calvin Harris ft. Rihanna» queda como «Calvin Harris», con Rihanna como colaboradora en los metadatos. El artista principal es el que tiene más archivos. No borra nada y todo se puede deshacer.", "tenue", this));
+    auto *h = new QHBoxLayout; m_carpeta = new QComboBox(this); m_carpeta->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon); m_carpeta->setMinimumContentsLength(24);
+    h->addWidget(new QLabel("Carpeta:", this)); h->addWidget(m_carpeta, 1); l->addLayout(h);
+    auto *g = new QHBoxLayout; g->setSpacing(18);
+    m_mover = new QCheckBox("Reunir a cada artista en una sola carpeta", this); m_mover->setChecked(true); m_mover->setToolTip("Mueve y renombra los archivos como Artista / Álbum (Año) / 01 - Canción. Sin esta opción solo se corrigen los metadatos.");
+    m_vac = new QCheckBox("Reunir las carpetas que queden vacías", this); m_vac->setChecked(true);
+    g->addWidget(m_mover); g->addWidget(m_vac); g->addStretch(); l->addLayout(g);
+    auto *b = new QHBoxLayout; m_ver = boton("Vista previa", this); m_apl = boton("Corregir…", this); m_parar = boton("Detener", this); m_des = boton("Deshacer la última vez…", this);
+    b->addWidget(m_ver); b->addWidget(m_apl); b->addWidget(m_parar); b->addStretch(); b->addWidget(m_des); l->addLayout(b);
+    m_barra = new QProgressBar(this); m_barra->setRange(0, 0); m_barra->setTextVisible(false); l->addWidget(m_barra);
+    m_est = rotulo({}, "", this); l->addWidget(m_est);
+    auto *t = new QHBoxLayout; t->setSpacing(5); auto *grupo = new QButtonGroup(this);
+    m_bArtistas = boton("Artistas", this); m_bCanciones = boton("Canciones", this);
+    for (auto *x : {m_bArtistas, m_bCanciones}) { x->setCheckable(true); grupo->addButton(x); t->addWidget(x); }
+    m_ayuda = rotulo({}, "tenue", this); t->addSpacing(8); t->addWidget(m_ayuda, 1); l->addLayout(t);
+    const auto tabla = [this, l](ModeloFilas *m, int fija, int ancho) {
+        auto *v = new QTableView(this); v->setModel(m); v->setShowGrid(false); v->setWordWrap(false); v->setTextElideMode(Qt::ElideRight); v->verticalHeader()->hide(); v->verticalHeader()->setDefaultSectionSize(22);
+        v->setSelectionBehavior(QAbstractItemView::SelectRows); v->setSelectionMode(QAbstractItemView::ExtendedSelection); v->horizontalHeader()->setHighlightSections(false); v->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+        if (fija >= 0) { v->horizontalHeader()->setSectionResizeMode(fija, QHeaderView::Fixed); v->setColumnWidth(fija, ancho); }
+        l->addWidget(v, 1);
+        return v;
+    };
+    m_ma = new ModeloFilas({"Nombre actual", "Artista", "Colaboradores", "Canciones", "Detalle"}, this); m_ta = tabla(m_ma, 3, 76);
+    m_mc = new ModeloFilas({"Archivo actual", "Título", "Artista", "Álbum", "Quedará en"}, this); m_tc = tabla(m_mc, -1, 0);
+    auto *d = new QHBoxLayout; d->setSpacing(5);
+    m_bSeparar = boton("Son varios artistas: separar", this); m_bJunto = boton("Es un solo artista: no dividir", this); m_bOlvidar = boton("Decidir automáticamente", this);
+    m_bSeparar->setToolTip("Lumo recuerda la decisión para las próximas veces"); m_bJunto->setToolTip(m_bSeparar->toolTip()); m_bOlvidar->setToolTip("Olvida lo que hayas decidido sobre ese nombre");
+    d->addWidget(m_bSeparar); d->addWidget(m_bJunto); d->addStretch(); d->addWidget(m_bOlvidar); l->addLayout(d);
+
+    connect(m_bArtistas, &QPushButton::clicked, this, [this] { mostrarTabla(0); });
+    connect(m_bCanciones, &QPushButton::clicked, this, [this] { mostrarTabla(1); });
+    connect(m_ta->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this] { contarElegidos(); });
+    connect(m_bSeparar, &QPushButton::clicked, this, [this] { decidir(Corrector::Separar); });
+    connect(m_bJunto, &QPushButton::clicked, this, [this] { decidir(Corrector::Junto); });
+    connect(m_bOlvidar, &QPushButton::clicked, this, [this] { decidir(Corrector::Olvidar); });
+    const auto cambio = [this] { vaciar(); m_vac->setEnabled(m_mover->isChecked()); estado(false, PRIMERO_VISTA); };
+    connect(m_carpeta, &QComboBox::currentIndexChanged, this, cambio);
+    connect(m_mover, &QCheckBox::toggled, this, cambio); connect(m_vac, &QCheckBox::toggled, this, cambio);
+    connect(m_ver, &QPushButton::clicked, this, [this] { vaciar(); if (m_c->corregir(m_carpeta->currentText(), opciones(), false)) estado(true, "Leyendo las etiquetas…"); });
+    connect(m_apl, &QPushButton::clicked, this, [this] {
+        if (!preguntar(this, "Corregir nombres", QString("Se corregirán los metadatos dentro de los archivos de «%1»%2, como indica la vista previa.\n\nPodrás deshacerlo después. ¿Continuar?").arg(m_carpeta->currentText(), m_mover->isChecked() ? " y se reunirá a cada artista en una sola carpeta" : ""), "Corregir")) return;
+        if (m_c->corregir(m_carpeta->currentText(), opciones(), true)) estado(true, "Corrigiendo…");
+    });
+    connect(m_des, &QPushButton::clicked, this, [this] { if (preguntar(this, "Deshacer", "Las etiquetas y los archivos volverán a como estaban antes de la última corrección. Si después usaste «Organizar», deshaz eso primero. ¿Continuar?", "Deshacer") && m_c->deshacerCorregir()) estado(true, "Devolviendo los nombres anteriores…"); });
+    connect(m_parar, &QPushButton::clicked, this, [this] { m_parar->setEnabled(false); m_est->setText("Deteniendo al terminar el archivo en curso…"); m_c->corrector.cancelar(); });
+    auto *o = &c->corrector;
+    connect(o, &Corrector::avance, this, [this](const QString &t) { if (m_parar->isEnabled()) m_est->setText(t); });
+    connect(o, &Corrector::simulado, this, [this](const PlanCorregir &p) {
+        const QString raiz = m_carpeta->currentText() + '/';
+        const auto corta = [&](const QString &r) { return r.startsWith(raiz) ? r.mid(raiz.size()) : r; };
+        QVector<ModeloFilas::Fila> a, f;
+        int dudosos = 0;
+        for (const auto &n : p.nombres) {
+            const bool duda = n.estado == "por decidir";
+            dudosos += duda;
+            a.append({{n.antes, n.artista, n.colaboradores, QString("%L1").arg(n.canciones), duda ? "Por decidir: " + n.motivo : n.estado == "separado" ? QString("Colaboradores separados") : QString("Escritura corregida")}, duda ? QString("«%1»: %2").arg(n.decidir, n.motivo) : n.antes, n.decidir, duda});
+        }
+        for (const auto &x : p.filas) {
+            const QString con = x.colaboradores.isEmpty() ? QString() : " (con " + QString(x.colaboradores).replace("; ", ", ") + ")", sitio = x.origen == x.destino ? QString("(mismo lugar)") : corta(x.destino);
+            QStringList ayuda{x.origen};
+            const auto cambio = [&](const char *que, const QString &a, const QString &b) { if (a != b && !b.isEmpty()) ayuda << QString("%1: %2 → %3").arg(QString::fromUtf8(que), a.isEmpty() ? QString("(vacío)") : a, b); };
+            cambio("Título", x.tituloAntes, x.titulo); cambio("Artista", x.artistaAntes, x.artista + con); cambio("Álbum", x.albumAntes, x.album);
+            if (x.origen != x.destino) ayuda << "Quedará en: " + x.destino;
+            if (!x.motivo.isEmpty()) ayuda << x.motivo;
+            f.append({{corta(x.origen), x.titulo, x.artista + con, x.album.isEmpty() ? x.albumAntes : x.album, x.estado == "por revisar" ? x.motivo : sitio}, ayuda.join('\n'), {}, x.estado == "por revisar"});
+        }
+        m_ma->poner(a); m_mc->poner(f);
+        m_bArtistas->setText(QString("Artistas (%L1)").arg(a.size())); m_bCanciones->setText(QString("Canciones (%L1)").arg(f.size()));
+        m_ayuda->setText(dudosos ? QString("%L1 %2 por decidir: elígelos y usa los botones de abajo. Si no decides, quedan como están.").arg(dudosos).arg(dudosos == 1 ? "nombre" : "nombres") : QString());
+        m_listo = p.porCorregir > 0 || p.porMover > 0;
+        mostrarTabla(a.isEmpty() && !f.isEmpty() ? 1 : 0);
+        estado(false, m_listo ? QString("De %L1 artistas quedarían %L2. Se corregirían %L3 de %4 y se moverían %L5 archivos.%6").arg(p.artistasAntes).arg(p.artistasDespues).arg(p.porCorregir).arg(cuantas(p.canciones)).arg(p.porMover).arg(p.porRevisar ? QString(p.porRevisar == 1 ? " %1 no tiene datos suficientes y se queda igual." : " %1 no tienen datos suficientes y se quedan igual.").arg(cuantas(p.porRevisar)) : QString())
+                              : QString("Los nombres están bien: %1 revisadas.").arg(cuantas(p.canciones)));
+    });
+    connect(o, &Corrector::aplicado, this, [this](const QVector<QPair<QString, QString>> &, const QString &t, bool bien) { vaciar(); estado(false, t + "."); m_c->avisar(t, !bien); });
+    connect(o, &Corrector::fallo, this, [this](const QString &e) { estado(false, e.isEmpty() ? QString("Detenido.") : e); if (!e.isEmpty()) m_c->avisar(e, true); });
+    vaciar(); estado(false, PRIMERO_VISTA);
+    refrescar();
+}
+void PaginaNombres::vaciar() {
+    m_listo = false;
+    m_ma->poner({}); m_mc->poner({});
+    m_bArtistas->setText("Artistas"); m_bCanciones->setText("Canciones"); m_ayuda->setText({});
+    mostrarTabla(0);
+}
+void PaginaNombres::mostrarTabla(int k) {
+    (k ? m_bCanciones : m_bArtistas)->setChecked(true);
+    m_ta->setVisible(k == 0); m_tc->setVisible(k == 1);
+    for (auto *b : {m_bSeparar, m_bJunto, m_bOlvidar}) b->setVisible(k == 0);
+    contarElegidos();
+}
+void PaginaNombres::contarElegidos() { const bool hay = !m_trabaja && m_ta->selectionModel()->hasSelection(); for (auto *b : {m_bSeparar, m_bJunto, m_bOlvidar}) b->setEnabled(hay); }
+void PaginaNombres::decidir(Corrector::Decision d) {
+    QStringList n;
+    for (const auto &i : m_ta->selectionModel()->selectedRows()) n << m_ma->fila(i.row()).clave;
+    n.removeDuplicates();
+    if (n.isEmpty()) return;
+    if (!Corrector::decidir(d, n)) { m_c->avisar("No se pudo guardar la decisión", true); return; }
+    m_listo = false;
+    estado(false, QString("%1 Repite la vista previa para ver el resultado.").arg(n.size() == 1 ? QString("Decisión guardada sobre «%1».").arg(n[0]) : QString("Decisión guardada sobre %1 nombres.").arg(n.size())));
+}
+void PaginaNombres::estado(bool t, const QString &s) {
+    m_trabaja = t;
+    const bool esta = !Corrector::programa().isEmpty(), hay = m_carpeta->count() > 0 && esta;
+    m_barra->setVisible(t); m_parar->setVisible(t); m_parar->setEnabled(true);
+    m_ver->setEnabled(!t && hay); m_apl->setEnabled(!t && hay && m_listo); m_des->setEnabled(!t && esta);
+    m_carpeta->setEnabled(!t); m_mover->setEnabled(!t); m_vac->setEnabled(!t && m_mover->isChecked());
+    contarElegidos();
+    m_est->setText(!esta ? "Namizor no está instalado: falta TagLib 2. Instálala y vuelve a ejecutar «instalar.sh»." : !hay ? "Primero agrega una carpeta de música en «Ajustes»." : s);
+}
+void PaginaNombres::refrescar() {
+    protegido("Carpetas", [&] {
+        const auto n = m_c->bib.carpetas();
+        QStringList a;
+        for (int i = 0; i < m_carpeta->count(); ++i) a << m_carpeta->itemText(i);
+        if (a == n) return;
+        const QString x = m_carpeta->currentText();
+        m_carpeta->blockSignals(true); m_carpeta->clear(); m_carpeta->addItems(n); m_carpeta->setCurrentIndex(std::max(0, int(n.indexOf(x)))); m_carpeta->blockSignals(false);
+        if (!m_c->corrector.ocupado()) { vaciar(); estado(false, PRIMERO_VISTA); }
     });
 }

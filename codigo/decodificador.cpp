@@ -342,12 +342,14 @@ Etiquetas Decodificador::leerEtiquetas(const QString &ruta) {
             const QByteArray k = QByteArray(e->key).toLower();
             const QString v = texto(e->value);
             if (v.isEmpty()) continue;
-            const auto poner = [&](QString &c) { if (c.isEmpty()) c = v; };
+            const auto poner2 = [](QString &c, const QString &x) { if (c.isEmpty()) c = x; };
+            const auto poner = [&](QString &c) { poner2(c, v); };
             if (k == "title") poner(t.titulo);
             else if (k == "artist") poner(t.artista);
             else if (k == "album_artist" || k == "albumartist" || k == "album artist") poner(t.albumArtista);
             else if (k == "album") poner(t.album);
             else if (k == "genre") poner(t.genero);
+            else if (k == "comment" || k == "description") { for (const QString &l : v.split('\n')) if (l.startsWith("Colaboradores: ")) { const QString c = l.mid(15).trimmed(); poner2(t.colaboradores, c); } }
             else if ((k == "date" || k == "year" || k == "originaldate") && !t.anio) t.anio = numero(v.left(4));
             else if ((k == "track" || k == "tracknumber") && !t.numero) t.numero = numero(v);
             else if ((k == "disc" || k == "discnumber") && !t.disco) t.disco = numero(v);

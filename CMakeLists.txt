@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(lumo VERSION 1.2.1 LANGUAGES C CXX)
+project(lumo VERSION 1.3.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_C_STANDARD 11)
@@ -25,7 +25,7 @@ pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse)
 
 add_library(lumo_nucleo STATIC
   codigo/registro.cpp codigo/decodificador.cpp codigo/motor.cpp codigo/biblioteca.cpp
-  codigo/servidor.cpp codigo/diagnostico.cpp codigo/borrado.cpp codigo/duplicados.cpp codigo/organizador.cpp)
+  codigo/servidor.cpp codigo/diagnostico.cpp codigo/borrado.cpp codigo/duplicados.cpp codigo/organizador.cpp codigo/corrector.cpp)
 target_include_directories(lumo_nucleo PUBLIC codigo)
 target_link_libraries(lumo_nucleo PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::Sql PkgConfig::AV PkgConfig::PULSE)
 target_compile_options(lumo_nucleo PUBLIC -Wall -Wextra)
@@ -46,8 +46,15 @@ if(TAGLIB_FOUND)
   target_link_libraries(ganizor PRIVATE PkgConfig::TAGLIB Threads::Threads)
   install(TARGETS ganizor RUNTIME DESTINATION lib/lumo)
   install(FILES ganizor/LICENSE DESTINATION share/licenses/lumo-reproductor RENAME LICENSE.ganizor)
+  # Namizor, el corrector de nombres: igual que Ganizor, corre como programa aparte.
+  add_executable(namizor namizor/main.c namizor/util.c namizor/texto.c namizor/plataforma.c namizor/etiquetas.c
+    namizor/biblioteca.c namizor/nombres.c namizor/plan.c namizor/ejecucion.c namizor/silencio.cpp)
+  set_target_properties(namizor PROPERTIES AUTOMOC OFF C_EXTENSIONS ON)
+  target_link_libraries(namizor PRIVATE PkgConfig::TAGLIB Threads::Threads)
+  install(TARGETS namizor RUNTIME DESTINATION lib/lumo)
+  install(FILES namizor/LICENSE DESTINATION share/licenses/lumo-reproductor RENAME LICENSE.namizor)
 else()
-  message(WARNING "Falta TagLib 2: Lumo se compila sin la función de organizar la música")
+  message(WARNING "Falta TagLib 2: Lumo se compila sin las páginas «Organizar» y «Nombres»")
 endif()
 
 if(LUMO_PRUEBAS)

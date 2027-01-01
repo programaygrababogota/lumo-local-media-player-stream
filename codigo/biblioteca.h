@@ -14,7 +14,7 @@
 
 struct Pista {
     qint64 id = 0;
-    QString ruta, titulo, artista, albumArtista, album, genero, formato;
+    QString ruta, titulo, artista, albumArtista, album, genero, formato, colaboradores;
     int anio = 0, disco = 0, numero = 0, canales = 0, frecuencia = 0, bits = 0;
     qint64 duracionMs = 0, tamano = 0, tasa = 0;
 };
@@ -25,6 +25,7 @@ struct Grupo { QString nombre, detalle; int cantidad = 0; qint64 ejemplo = 0; qi
 QString normalizar(const QString &s); // minúsculas y sin tildes, para buscar y ordenar
 QString tamanoTexto(qint64 bytes);
 QString duracionTexto(qint64 ms);
+QString artistaCompleto(const Pista &p); // «Calvin Harris con Dua Lipa, Young Thug»
 const QStringList &extensionesAudio();
 bool esAudio(const QString &ruta);
 

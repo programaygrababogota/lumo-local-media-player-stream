@@ -4,6 +4,7 @@
 #include "borrado.h"
 #include "duplicados.h"
 #include "organizador.h"
+#include "corrector.h"
 #include "decodificador.h"
 #include "motor.h"
 #include "registro.h"
@@ -13,6 +14,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QProcess>
+#include <QSqlQuery>
 #include <QTemporaryDir>
 #include <cstdio>
 #include <functional>
@@ -473,6 +475,45 @@ static void gestion(const QString &) {
     og.simular("/usr", {}); esperar(20000, [&] { return fin == 4; }); comprobar(!err.isEmpty(), "se niega a organizar carpetas del sistema: " + err);
 }
 
+static void nombres() {
+    std::printf("— Corregir nombres con Namizor\n");
+    if (Corrector::programa().isEmpty()) { comprobar(false, "falta namizor"); return; }
+    QTemporaryDir t; const QString db = t.filePath("b.db"), m = t.filePath("Música");
+    qputenv("XDG_DATA_HOME", QFile::encodeName(t.filePath("datos"))); QDir().mkpath(t.filePath("datos"));
+    // Una biblioteca de una versión anterior, sin la columna de colaboradores
+    { Biblioteca b(db); QSqlQuery q(b.base()); comprobar(q.exec("ALTER TABLE pistas DROP COLUMN colaboradores"), "prepara una biblioteca antigua"); }
+    int hz = 300;
+    const auto crear = [&](const QString &r, const QStringList &et) { QDir().mkpath(QFileInfo(m + "/" + r).absolutePath()); QStringList a{"-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", QString("sine=frequency=%1:duration=2").arg(hz += 7)}; for (const auto &x : et) a << "-metadata" << x; if (r.endsWith("aiff")) a << "-write_id3v2" << "1"; QProcess::execute("ffmpeg", a << m + "/" + r); };
+    for (int i = 1; i <= 4; ++i) crear(QString("Calvin Harris/Motion (2014)/0%1 - Tema %1.mp3").arg(i), {QString("title=Tema %1").arg(i), "artist=Calvin Harris", "album=Motion", QString("track=%1").arg(i), "date=2014"});
+    const QStringList ext{"mp3", "flac", "m4a", "ogg", "opus", "wav", "wma", "aiff"};
+    for (const QString &e : ext) crear("bajadas/" + e + "." + e, {"title=Tema en " + e + " (feat. Young Thug)", "artist=Calvin Harris ft. Dua Lipa"});
+    crear("duo/1.mp3", {"title=Dos", "artist=Nora & Lino"});
+    { Biblioteca b(db); b.agregarCarpeta(m); }
+    Explorador ex(db); ex.start(); ex.wait();
+    Biblioteca b(db);
+    const int total = b.total(); const qint64 id = b.idDeRuta(m + "/bajadas/mp3.mp3"), lista = b.crearLista("Mía"); b.agregarALista(lista, {id});
+    comprobar(total == 13 && id && b.artistas().size() == 3, QString("antes hay %1 artistas").arg(b.artistas().size()));
+    Corrector co; PlanCorregir pl; QString err, res; QVector<QPair<QString, QString>> mov; int fin = 0;
+    QObject::connect(&co, &Corrector::simulado, &co, [&](const PlanCorregir &p) { pl = p; ++fin; }); QObject::connect(&co, &Corrector::fallo, &co, [&](const QString &e) { err = e; ++fin; }); QObject::connect(&co, &Corrector::aplicado, &co, [&](const auto &x, const QString &r, bool) { mov = x; res = r; ++fin; });
+    const auto paso = [&](auto f) { const int n = fin; mov.clear(); f(); esperar(30000, [&] { return fin > n; }); };
+    paso([&] { co.simular(m, {}); });
+    comprobar(err.isEmpty() && pl.canciones == 13 && pl.porCorregir == 9 && pl.porMover == 9 && pl.artistasAntes == 3 && pl.artistasDespues == 2 && QFile::exists(m + "/bajadas/mp3.mp3"), QString("vista previa: %1 canciones, %2 por corregir, %3 por mover, %4 → %5 artistas %6").arg(pl.canciones).arg(pl.porCorregir).arg(pl.porMover).arg(pl.artistasAntes).arg(pl.artistasDespues).arg(err));
+    comprobar(pl.nombres.size() == 2 && pl.nombres[0].estado == "por decidir" && pl.nombres[0].decidir == "Nora & Lino" && pl.nombres[1].colaboradores == "Dua Lipa" && pl.nombres[1].canciones == 8, "separa a los colaboradores y pide decidir lo dudoso");
+    comprobar(Corrector::decidir(Corrector::Separar, {"Nora & Lino"}), "guarda una decisión"); paso([&] { co.simular(m, {}); });
+    comprobar(pl.nombres.size() == 2 && pl.nombres[0].estado != "por decidir" && pl.nombres[1].artista == "Nora", "la decisión se aplica en la siguiente vista previa");
+    paso([&] { co.aplicar(m, {}); }); b.cambiarRutas(mov); ex.start(); ex.wait();
+    const Pista p = b.pista(id);
+    comprobar(b.total() == total && p.ruta == m + "/Calvin Harris/Canciones sueltas/Tema en mp3.mp3" && p.titulo == "Tema en mp3" && p.artista == "Calvin Harris" && b.idsDeLista(lista) == QVector<qint64>{id}, "corrige y cada canción conserva su identidad y su lista: " + p.ruta.mid(m.size()));
+    comprobar(p.colaboradores == "Dua Lipa; Young Thug" && artistaCompleto(p) == "Calvin Harris con Dua Lipa, Young Thug", "lee a los colaboradores: " + p.colaboradores);
+    for (const QString &e : ext) { const Pista x = b.pista(b.idDeRuta(m + "/Calvin Harris/Canciones sueltas/Tema en " + e + "." + e)); comprobar(x.artista == "Calvin Harris" && x.colaboradores == "Dua Lipa; Young Thug", e + ": guarda y lee a los colaboradores: " + x.artista + " / " + x.colaboradores); }
+    comprobar(b.ids("dua lipa", Biblioteca::PorArtista).size() == 8 && b.artistas().size() == 2, QString("la búsqueda encuentra por colaborador y quedan %1 artistas").arg(b.artistas().size()));
+    paso([&] { co.simular(m, {}); }); comprobar(pl.porCorregir == 0 && pl.porMover == 0, "repetir no cambia nada");
+    paso([&] { co.deshacer(); }); b.cambiarRutas(mov); ex.start(); ex.wait();
+    const Pista q = b.pista(id); comprobar(q.ruta == m + "/bajadas/mp3.mp3" && q.artista == "Calvin Harris ft. Dua Lipa" && q.colaboradores.isEmpty() && b.artistas().size() == 3, "deshacer devuelve todo: " + q.artista);
+    paso([&] { co.aplicar(m, {false, false}); }); comprobar(mov.isEmpty() && QFile::exists(m + "/bajadas/mp3.mp3") && Biblioteca::leerArchivo(m + "/bajadas/mp3.mp3").artista == "Calvin Harris", "solo metadatos: no mueve nada. " + res);
+    err.clear(); paso([&] { co.simular("/usr", {}); }); comprobar(!err.isEmpty(), "se niega a tocar carpetas del sistema: " + err);
+}
+
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     const QString c = argc > 1 ? argv[1] : "/tmp/formatos", cual = argc > 2 ? argv[2] : "";
@@ -482,6 +523,7 @@ int main(int argc, char **argv) {
     if (cual.isEmpty() || cual == "biblioteca") biblioteca(c);
     if (cual.isEmpty() || cual == "duplicados") duplicados();
     if (cual.isEmpty() || cual == "gestion") gestion(c);
+    if (cual.isEmpty() || cual == "nombres") nombres();
     if (cual.isEmpty() || cual == "motor") motor(c);
     if (cual.isEmpty() || cual == "maltrato") maltrato(c);
     std::printf("\n%d comprobaciones correctas, %d fallas\n", g_bien, g_mal);

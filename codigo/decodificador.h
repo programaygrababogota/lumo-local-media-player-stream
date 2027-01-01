@@ -32,6 +32,7 @@ struct InfoAudio {
 
 struct Etiquetas {
     QString titulo, artista, albumArtista, album, genero;
+    QString colaboradores; // «A; B», como los escribe Namizor en la descripción
     int anio = 0, disco = 0, numero = 0;
     InfoAudio info;
 };

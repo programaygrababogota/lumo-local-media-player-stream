@@ -15,7 +15,7 @@
 #include <QWindow>
 
 static constexpr int TIT = 36, LAT = 158, CUB = 124, COLA = 272;
-enum { PVisual, PArtistas, PAlbumes, PCanciones, PGeneros, PListas, PSonido, PCelular, PAjustes, PDiagnostico, PDuplicados, POrganizar }; // las nuevas van al final para no cambiar los atajos ni la página guardada
+enum { PVisual, PArtistas, PAlbumes, PCanciones, PGeneros, PListas, PSonido, PCelular, PAjustes, PDiagnostico, PDuplicados, POrganizar, PNombres }; // las nuevas van al final para no cambiar los atajos ni la página guardada
 
 Aviso::Aviso(QWidget *p) : QWidget(p) {
     hide();
@@ -72,9 +72,9 @@ Ventana::Ventana(Controlador *c) : QWidget(nullptr, Qt::Window | Qt::FramelessWi
     m_visual = new PaginaVisual(c, m_pila);
     auto *aj = new PaginaAjustes(c, m_pila);
     m_pag = {m_visual, new PaginaGrupos(PaginaGrupos::Artistas, c, m_pila), new PaginaAlbumes(c, m_pila), new PaginaCanciones(c, m_pila), new PaginaGrupos(PaginaGrupos::Generos, c, m_pila), new PaginaGrupos(PaginaGrupos::Listas, c, m_pila),
-             new PaginaSonido(c, m_pila), new PaginaCelular(c, m_pila), aj, new PaginaDiagnostico(c, m_pila), new PaginaDuplicados(c, m_pila), new PaginaOrganizar(c, m_pila)};
+             new PaginaSonido(c, m_pila), new PaginaCelular(c, m_pila), aj, new PaginaDiagnostico(c, m_pila), new PaginaDuplicados(c, m_pila), new PaginaOrganizar(c, m_pila), new PaginaNombres(c, m_pila)};
     m_vieja = QVector<bool>(m_pag.size(), true);
-    const QPair<Icono, const char *> s[] = {{Icono::Visual, "En curso"}, {Icono::Artista, "Artistas"}, {Icono::Album, "Álbumes"}, {Icono::Cancion, "Canciones"}, {Icono::Genero, "Géneros"}, {Icono::Lista, "Listas"}, {Icono::Ecualizador, "Sonido"}, {Icono::Celular, "Mi celular"}, {Icono::Ajustes, "Ajustes"}, {Icono::Diagnostico, "Diagnóstico"}, {Icono::Duplicados, "Duplicados"}, {Icono::Organizar, "Organizar"}};
+    const QPair<Icono, const char *> s[] = {{Icono::Visual, "En curso"}, {Icono::Artista, "Artistas"}, {Icono::Album, "Álbumes"}, {Icono::Cancion, "Canciones"}, {Icono::Genero, "Géneros"}, {Icono::Lista, "Listas"}, {Icono::Ecualizador, "Sonido"}, {Icono::Celular, "Mi celular"}, {Icono::Ajustes, "Ajustes"}, {Icono::Diagnostico, "Diagnóstico"}, {Icono::Duplicados, "Duplicados"}, {Icono::Organizar, "Organizar"}, {Icono::Nombres, "Nombres"}};
     for (int i = 0; i < m_pag.size(); ++i) {
         m_pila->addWidget(m_pag[i]);
         auto *b = new BotonSeccion(s[i].first, QString::fromUtf8(s[i].second), this);
@@ -174,7 +174,7 @@ void Ventana::atajos() {
 }
 
 // Comparar y organizar necesitan espacio: ahí la cola se recoge, salvo que se pida verla.
-bool Ventana::enGestion() const { const int i = m_pila->currentIndex(); return (i == PDuplicados || i == POrganizar) && width() < 1500; }
+bool Ventana::enGestion() const { const int i = m_pila->currentIndex(); return (i == PDuplicados || i == POrganizar || i == PNombres) && width() < 1500; }
 void Ventana::moverCola() {
     const double d = (enGestion() ? m_colaEnGestion : m_colaVisible) ? 1.0 : 0.0;
     mostrarEstado();
@@ -231,8 +231,8 @@ void Ventana::distribuir() {
     }
     m_buscar->setGeometry(x - 236, 6, 224, 24);
     int y = TIT + 10;
-    static const int orden[] = {PVisual, PArtistas, PAlbumes, PCanciones, PGeneros, PListas, PDuplicados, POrganizar, PSonido, PCelular, PAjustes, PDiagnostico};
-    const int paso = std::clamp((h - TIT - CUB - 10 - 24) / 12, 28, 33);
+    static const int orden[] = {PVisual, PArtistas, PAlbumes, PCanciones, PGeneros, PListas, PDuplicados, PNombres, POrganizar, PSonido, PCelular, PAjustes, PDiagnostico};
+    const int paso = std::clamp((h - TIT - CUB - 10 - 24) / int(std::size(orden)), 28, 33);
     for (int i : orden) { if (i == PDuplicados || i == PSonido) y += 8; m_sec[i]->setGeometry(8, y, LAT - 8, paso - 2); y += paso; }
     const int ac = int(COLA * m_anchoCola), xc = w - 12 - ac;
     m_pila->setGeometry(LAT + 5, TIT + 9, (ac ? xc - 8 : w - 12) - LAT - 9, h - TIT - CUB - 18);
@@ -358,8 +358,8 @@ void Ventana::setCompacto(bool c, bool animar) {
 
 void Ventana::mostrarPista(const Pista &p) {
     if (!p.id) { m_led->setTextos("Lumo", "Listo para sonar"); return; }
-    m_led->setTextos(p.titulo, p.artista + " · " + p.album);
-    m_visual->panel()->setPista(p.titulo, p.artista + " · " + p.album);
+    m_led->setTextos(p.titulo, artistaCompleto(p) + " · " + p.album);
+    m_visual->panel()->setPista(p.titulo, artistaCompleto(p) + " · " + p.album);
     setWindowTitle(p.titulo + " – " + p.artista);
     m_caratulaDe = p.id;
     m_visual->panel()->setCaratula({});

@@ -59,16 +59,12 @@ Controlador::Controlador(const QString &base, QObject *p)
     m_tAnalisis.setSingleShot(true); m_tAnalisis.setInterval(1500);
     connect(&m_tAnalisis, &QTimer::timeout, this, &Controlador::analizar);
     connect(&borrador, &Borrador::terminado, this, [this](const ResultadoBorrado &r) { borrador.wait(); protegido("Borrar canciones", [&] { alBorrar(r); }); });
-    connect(&organizador, &Organizador::aplicado, this, [this](const QVector<QPair<QString, QString>> &movidas, const QString &, bool) {
-        protegido("Organizar", [&] { bib.cambiarRutas(movidas); });
-        cola.limpiarFallidas();
-        cola.olvidar();
-        volverAPreparar();
-        emit bibliotecaCambiada();
-        explorar();
-    });
+    connect(&organizador, &Organizador::aplicado, this, [this](const QVector<QPair<QString, QString>> &m, const QString &, bool) { alMover(m); });
     connect(&organizador, &Organizador::simulado, this, [this] { explorar(); });
     connect(&organizador, &Organizador::fallo, this, [this] { explorar(); });
+    connect(&corrector, &Corrector::aplicado, this, [this](const QVector<QPair<QString, QString>> &m, const QString &, bool) { alMover(m); });
+    connect(&corrector, &Corrector::simulado, this, [this] { explorar(); });
+    connect(&corrector, &Corrector::fallo, this, [this] { explorar(); });
     m_guardar.setSingleShot(true);
     m_guardar.setInterval(3000);
     connect(&m_guardar, &QTimer::timeout, this, &Controlador::guardarSesion);
@@ -322,6 +318,21 @@ bool Controlador::organizar(const QString &c, const OpcionesOrganizar &o, bool a
     if (!libre()) return false;
     aplicar ? organizador.aplicar(c, o) : organizador.simular(c, o);
     return true;
+}
+bool Controlador::corregir(const QString &c, const OpcionesCorregir &o, bool aplicar) {
+    if (!libre()) return false;
+    aplicar ? corrector.aplicar(c, o) : corrector.simular(c, o);
+    return true;
+}
+bool Controlador::deshacerCorregir() { if (!libre()) return false; corrector.deshacer(); return true; }
+// Los archivos cambiaron de lugar o de etiquetas: cada canción conserva su identidad y se vuelve a leer.
+void Controlador::alMover(const QVector<QPair<QString, QString>> &movidas) {
+    protegido("Mover canciones", [&] { bib.cambiarRutas(movidas); });
+    cola.limpiarFallidas();
+    cola.olvidar();
+    volverAPreparar();
+    emit bibliotecaCambiada();
+    explorar();
 }
 bool Controlador::deshacerOrganizar() { if (!libre()) return false; organizador.deshacer(); return true; }
 

@@ -37,7 +37,7 @@ QVariant ModeloPistas::data(const QModelIndex &i, int rol) const {
     if (rol == Qt::DecorationRole && rep) return icono(Icono::Duplicados, QColor("#f0902a"), 14);
     if (rol != Qt::DisplayRole && rol != Qt::ToolTipRole) return {};
     const Pista p = pistaEn(i.row());
-    if (rol == Qt::ToolTipRole) return i.column() == Titulo ? (rep ? "Posible duplicado: compáralo en «Duplicados»\n" : "") + p.ruta : QVariant();
+    if (rol == Qt::ToolTipRole) return i.column() == Titulo ? (rep ? "Posible duplicado: compáralo en «Duplicados»\n" : "") + p.ruta : i.column() == Artista && !p.colaboradores.isEmpty() ? QVariant(artistaCompleto(p)) : QVariant();
     switch (i.column()) {
     case Numero: return p.numero ? QString::number(p.numero) : QString();
     case Titulo: return p.id ? p.titulo : QString("(ya no está en la biblioteca)");
@@ -287,7 +287,7 @@ void DelegadoCola::paint(QPainter *p, const QStyleOptionViewItem &o, const QMode
     const QString d = duracionTexto(t.duracionMs);
     p->setPen(c2);
     p->drawText(r, Qt::AlignRight | Qt::AlignVCenter, d);
-    dosLineas(p, r.adjusted(28, 0, -QFontMetricsF(o.font).horizontalAdvance(d) - 8, 0), t.id ? t.titulo : "(no disponible)", mal ? "No se pudo reproducir" : t.artista, c1, c2, suena);
+    dosLineas(p, r.adjusted(28, 0, -QFontMetricsF(o.font).horizontalAdvance(d) - 8, 0), t.id ? t.titulo : "(no disponible)", mal ? "No se pudo reproducir" : artistaCompleto(t), c1, c2, suena);
     p->restore();
 }
 void DelegadoGrupo::paint(QPainter *p, const QStyleOptionViewItem &o, const QModelIndex &i) const {

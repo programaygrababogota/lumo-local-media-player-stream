@@ -30,7 +30,7 @@ QVariantMap MprisReproductor::datos() const {
     const Pista p = m_c->actual();
     if (!p.id) return {{"mpris:trackid", QVariant::fromValue(QDBusObjectPath("/org/mpris/MediaPlayer2/TrackList/NoTrack"))}};
     QVariantMap m{{"mpris:trackid", QVariant::fromValue(QDBusObjectPath(QString("/org/lumo/pista/%1").arg(p.id)))}, {"mpris:length", qlonglong(p.duracionMs * 1000)}, {"xesam:title", p.titulo},
-        {"xesam:artist", QStringList{p.artista}}, {"xesam:album", p.album}, {"xesam:url", QUrl::fromLocalFile(p.ruta).toString(QUrl::FullyEncoded)}};
+        {"xesam:artist", QStringList{p.artista} + p.colaboradores.split("; ", Qt::SkipEmptyParts)}, {"xesam:album", p.album}, {"xesam:url", QUrl::fromLocalFile(p.ruta).toString(QUrl::FullyEncoded)}};
     if (auto *x = m_c->caratulas.pedir(p.id); x && !x->isNull()) m["mpris:artUrl"] = QUrl::fromLocalFile(Caratulas::miniatura(p)).toString();
     return m;
 }

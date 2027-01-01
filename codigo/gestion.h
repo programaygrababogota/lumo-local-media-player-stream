@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Páginas que modifican archivos: duplicados y organizar. Todo borrado pasa por la confirmación.
+// Páginas que modifican archivos: duplicados, organizar y nombres. Todo borrado pasa por la confirmación.
 #pragma once
 #include "paginas.h"
 #include <QListWidget>
@@ -127,4 +127,43 @@ private:
     QTableView *m_t;
     ModeloPlan *m_m;
     bool m_listo = false;
+};
+
+// Tabla sencilla de textos; las filas resaltadas piden atención.
+class ModeloFilas : public QAbstractTableModel {
+    Q_OBJECT
+public:
+    struct Fila { QStringList celdas; QString ayuda, clave; bool resaltada = false; };
+    ModeloFilas(const QStringList &titulos, QObject *p) : QAbstractTableModel(p), m_t(titulos) {}
+    void poner(const QVector<Fila> &f) { beginResetModel(); m_f = f; endResetModel(); }
+    int rowCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : int(m_f.size()); }
+    int columnCount(const QModelIndex & = {}) const override { return int(m_t.size()); }
+    QVariant data(const QModelIndex &i, int rol) const override;
+    QVariant headerData(int s, Qt::Orientation o, int rol) const override;
+    const Fila &fila(int i) const { return m_f[i]; }
+private:
+    QStringList m_t;
+    QVector<Fila> m_f;
+};
+
+class PaginaNombres : public Pagina {
+    Q_OBJECT
+public:
+    PaginaNombres(Controlador *c, QWidget *p);
+    void refrescar() override;
+private:
+    OpcionesCorregir opciones() const { return {m_mover->isChecked(), m_vac->isChecked()}; }
+    void estado(bool trabajando, const QString &t);
+    void vaciar();
+    void mostrarTabla(int cual);
+    void decidir(Corrector::Decision d);
+    void contarElegidos();
+    QComboBox *m_carpeta;
+    QCheckBox *m_mover, *m_vac;
+    QPushButton *m_ver, *m_apl, *m_des, *m_parar, *m_bArtistas, *m_bCanciones, *m_bSeparar, *m_bJunto, *m_bOlvidar;
+    QProgressBar *m_barra;
+    QLabel *m_est, *m_ayuda;
+    QTableView *m_ta, *m_tc;
+    ModeloFilas *m_ma, *m_mc;
+    bool m_listo = false, m_trabaja = false;
 };

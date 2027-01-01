@@ -6,6 +6,8 @@ Reproductor de música para Linux con estética de los años 2000, ecualizador, 
 
 ![Página «Duplicados»: dos copias de un álbum comparadas canción por canción](capturas/duplicados.jpg)
 
+![Página «Nombres»: artistas con colaboradores separados y un nombre por decidir](capturas/nombres.jpg)
+
 ![Lumo Móvil con las pieles Océano, Obsidiana, Mandarina y Uva](capturas/lumo-movil.jpg)
 
 - Cinco pieles, seis visualizaciones animadas y modo compacto.
@@ -13,6 +15,7 @@ Reproductor de música para Linux con estética de los años 2000, ecualizador, 
 - Salida estéreo, 5.1 y 7.1, con expansión de estéreo a ocho parlantes y prueba de cada uno.
 - Canciones encadenadas sin pausa.
 - Encuentra canciones, álbumes y artistas repetidos, y los compara lado a lado.
+- Corrige los nombres de artistas, álbumes y canciones con [Namizor](https://github.com/programaygrababogota/namizor-name-fix-compacter-for-music), y pasa a los colaboradores a los metadatos.
 - Organiza los archivos en carpetas con [Ganizor](https://github.com/programaygrababogota/music-organizer-ganizor), y puede deshacerlo.
 - Búsqueda rápida, incluso con más de cien mil canciones.
 - Integración con las teclas multimedia y con Plasma.
@@ -28,7 +31,7 @@ Si una actualización grande de FFmpeg o de Qt impide abrirlo, ejecuta de nuevo 
 
 ## Primeros pasos
 
-1. En **Ajustes**, agrega tu carpeta de música. Lumo no mueve, cambia ni borra ningún archivo por su cuenta: eso solo pasa cuando lo pides y confirmas en «Borrar del disco», «Duplicados» u «Organizar».
+1. En **Ajustes**, agrega tu carpeta de música. Lumo no mueve, cambia ni borra ningún archivo por su cuenta: eso solo pasa cuando lo pides y confirmas en «Borrar del disco», «Duplicados», «Nombres» u «Organizar».
 2. En **Sonido** están el ecualizador, el dispositivo de salida y los canales.
 3. En **Mi celular**, activa «Compartir» y genera un código.
 
@@ -53,6 +56,19 @@ Lumo compara la biblioteca en segundo plano y marca lo repetido en las listas. L
 - El número junto a «Duplicados» es la cantidad de canciones repetidas por revisar, y baja a medida que las borras.
 
 Los duplicados se detectan por sus etiquetas: revisa la comparación antes de borrar.
+
+## Nombres
+
+La página **Nombres** usa Namizor para que cada artista tenga un solo nombre y una sola carpeta. `Calvin Harris ft. Rihanna` y `Calvin Harris, Dua Lipa` pasan a ser `Calvin Harris`, y las colaboradoras quedan en los metadatos.
+
+1. **Vista previa** muestra cada cambio sin tocar nada: por artista y por canción.
+2. Los nombres en naranja están por decidir, porque pueden ser un dúo. Elígelos y usa «Son varios artistas: separar» o «Es un solo artista: no dividir». Lumo recuerda la decisión. Si no decides, quedan como están.
+3. **Corregir** aplica los cambios y **Deshacer la última vez** devuelve las etiquetas y los archivos a como estaban.
+
+- El artista principal es el que tiene más archivos en el mismo álbum y, si hay empate, en toda la biblioteca.
+- También limpia los títulos: quita `(feat. …)`, `[Official Video]` y similares, y repara las tildes dañadas.
+- Los colaboradores se ven en la canción en curso y en la cola, y la búsqueda los encuentra.
+- Sin la opción «Reunir a cada artista en una sola carpeta», solo se corrigen los metadatos.
 
 ## Organizar
 
@@ -120,4 +136,4 @@ La aplicación de Android se compila con `android/compilar.sh`, que indica lo qu
 
 ## Licencia
 
-Licencia Pública General de GNU, versión 3 o posterior (GNU General Public License, GPL). El texto completo está en [LICENSE](LICENSE). El organizador de la carpeta [ganizor](ganizor) tiene licencia MIT ([texto](ganizor/LICENSE)) y necesita TagLib 2 o posterior; sin esa biblioteca, Lumo se compila sin la página «Organizar» activa. Usa Qt y las bibliotecas de FFmpeg y PulseAudio, cada una con su propia licencia.
+Licencia Pública General de GNU, versión 3 o posterior (GNU General Public License, GPL). El texto completo está en [LICENSE](LICENSE). El organizador de la carpeta [ganizor](ganizor) y el corrector de nombres de la carpeta [namizor](namizor) tienen licencia del Instituto Tecnológico de Massachusetts (MIT) ([texto](namizor/LICENSE)) y necesitan TagLib 2 o posterior; sin esa biblioteca, Lumo se compila sin las páginas «Organizar» y «Nombres» activas. Usa Qt y las bibliotecas de FFmpeg y PulseAudio, cada una con su propia licencia.

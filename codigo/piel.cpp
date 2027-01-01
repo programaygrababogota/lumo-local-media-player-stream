@@ -137,6 +137,7 @@ void pintarIcono(QPainter &p, Icono i, const QRectF &r, const QColor &c) {
     case Icono::Derecha: linea(); quebrada({{9, 5}, {16, 12}, {9, 19}}); break;
     case Icono::Duplicados: linea(); p.drawRoundedRect(QRectF(4, 4, 11, 11), 2, 2); quebrada({{18.5, 9}, {20, 9}, {20, 20}, {9, 20}, {9, 18.5}}); break;
     case Icono::Organizar: linea(); { QPainterPath a; a.moveTo(3, 19); a.lineTo(3, 5); a.lineTo(9, 5); a.lineTo(11, 8); a.lineTo(21, 8); a.lineTo(21, 19); a.closeSubpath(); p.drawPath(a); } quebrada({{8, 13.5}, {16, 13.5}}); quebrada({{13.5, 11}, {16, 13.5}, {13.5, 16}}); break;
+    case Icono::Nombres: linea(); { QPainterPath a; a.moveTo(4, 20); a.lineTo(5, 15.5); a.lineTo(15.5, 5); a.lineTo(19, 8.5); a.lineTo(8.5, 19); a.closeSubpath(); p.drawPath(a); } p.drawLine(QPointF(13, 7.5), QPointF(16.5, 11)); p.drawLine(QPointF(14, 20), QPointF(20, 20)); break;
     case Icono::Buscar: linea(); p.drawEllipse(QPointF(10.5, 10.5), 6, 6); p.drawLine(QPointF(15, 15), QPointF(20, 20)); break;
     }
     p.restore();

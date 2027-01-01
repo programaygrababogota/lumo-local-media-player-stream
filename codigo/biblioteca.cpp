@@ -41,6 +41,8 @@ QString duracionTexto(qint64 ms) {
     return QString("%1:%2").arg(s / 60).arg(s % 60, 2, 10, QChar('0'));
 }
 
+QString artistaCompleto(const Pista &p) { return p.colaboradores.isEmpty() ? p.artista : p.artista + " con " + QString(p.colaboradores).replace("; ", ", "); }
+
 const QStringList &extensionesAudio() {
     static const QStringList e{"mp3", "mp2", "mp1", "mpa", "flac", "ogg", "oga", "opus", "spx", "m4a", "m4b", "m4r", "aac", "adts", "alac", "wav", "wave", "w64", "rf64", "bwf",
         "aif", "aiff", "aifc", "wma", "asf", "ape", "wv", "tta", "tak", "mpc", "mp+", "mpp", "ofr", "shn", "dsf", "dff", "ac3", "eac3", "ec3", "dts", "dtshd", "thd", "truehd", "mlp",
@@ -104,6 +106,10 @@ Biblioteca::Biblioteca(const QString &archivo) : m_conexion("lumo-" + QUuid::cre
              "titulo TEXT, artista TEXT, albumartista TEXT, album TEXT, genero TEXT, formato TEXT, anio INTEGER, disco INTEGER, numero INTEGER, "
              "canales INTEGER, frecuencia INTEGER, bits INTEGER, tasa INTEGER, duracion INTEGER, suelta INTEGER DEFAULT 0, "
              "ntitulo TEXT, nartista TEXT, nalbum TEXT, clave TEXT)");
+    {   // Las bibliotecas anteriores a la versión 1.3 no tienen esta columna.
+        const auto falta = [this] { QSqlQuery q(m_db); return q.exec("SELECT count(*) FROM pragma_table_info('pistas') WHERE name='colaboradores'") && q.next() && q.value(0).toInt() == 0; };
+        if (falta()) { QSqlQuery q(m_db); if (!q.exec("ALTER TABLE pistas ADD COLUMN colaboradores TEXT") && falta()) throw falla("No se pudo actualizar la biblioteca", q.lastError()); }
+    }
     ejecutar("CREATE INDEX IF NOT EXISTS i_artista ON pistas(nartista, nalbum, disco, numero)");
     ejecutar("CREATE INDEX IF NOT EXISTS i_album ON pistas(album, albumartista)");
     ejecutar("CREATE INDEX IF NOT EXISTS i_titulo ON pistas(ntitulo)");
@@ -202,13 +208,14 @@ QVector<qint64> Biblioteca::idsDeLista(qint64 l) const {
     return consultarIds("SELECT pista FROM lista_pistas JOIN pistas ON pistas.id=pista WHERE lista=? ORDER BY orden", {l});
 }
 
-static const char *COLUMNAS = "id,ruta,titulo,artista,albumartista,album,genero,formato,anio,disco,numero,canales,frecuencia,bits,tasa,duracion,tamano";
+static const char *COLUMNAS = "id,ruta,titulo,artista,albumartista,album,genero,formato,anio,disco,numero,canales,frecuencia,bits,tasa,duracion,tamano,colaboradores";
 static Pista leerFila(const QSqlQuery &q) {
     Pista p;
     p.id = q.value(0).toLongLong(); p.ruta = q.value(1).toString(); p.titulo = q.value(2).toString(); p.artista = q.value(3).toString();
     p.albumArtista = q.value(4).toString(); p.album = q.value(5).toString(); p.genero = q.value(6).toString(); p.formato = q.value(7).toString();
     p.anio = q.value(8).toInt(); p.disco = q.value(9).toInt(); p.numero = q.value(10).toInt(); p.canales = q.value(11).toInt();
     p.frecuencia = q.value(12).toInt(); p.bits = q.value(13).toInt(); p.tasa = q.value(14).toLongLong(); p.duracionMs = q.value(15).toLongLong(); p.tamano = q.value(16).toLongLong();
+    p.colaboradores = q.value(17).toString();
     return p;
 }
 QVector<Pista> Biblioteca::pistas(const QVector<qint64> &ids) const {
@@ -324,6 +331,7 @@ Pista Biblioteca::leerArchivo(const QString &ruta) {
     p.albumArtista = e.albumArtista.isEmpty() ? p.artista : e.albumArtista;
     p.album = e.album.isEmpty() ? "Álbum desconocido" : e.album;
     p.genero = e.genero.isEmpty() ? "Sin género" : e.genero;
+    p.colaboradores = e.colaboradores;
     p.anio = e.anio; p.disco = e.disco; p.numero = e.numero;
     p.formato = e.info.formato; p.canales = e.info.canales; p.frecuencia = e.info.frecuencia; p.bits = e.info.bits;
     p.tasa = e.info.tasa; p.duracionMs = e.info.duracionMs; p.tamano = fi.size();
@@ -332,13 +340,13 @@ Pista Biblioteca::leerArchivo(const QString &ruta) {
 
 void Biblioteca::guardar(const Pista &p, qint64 mtime, bool suelta) {
     QSqlQuery q(m_db);
-    correr(q, "INSERT INTO pistas(ruta,mtime,tamano,titulo,artista,albumartista,album,genero,formato,anio,disco,numero,canales,frecuencia,bits,tasa,duracion,suelta,ntitulo,nartista,nalbum,clave) "
-              "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(ruta) DO UPDATE SET mtime=excluded.mtime,tamano=excluded.tamano,titulo=excluded.titulo,artista=excluded.artista,"
+    correr(q, "INSERT INTO pistas(ruta,mtime,tamano,titulo,artista,albumartista,album,genero,formato,anio,disco,numero,canales,frecuencia,bits,tasa,duracion,suelta,ntitulo,nartista,nalbum,clave,colaboradores) "
+              "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(ruta) DO UPDATE SET mtime=excluded.mtime,tamano=excluded.tamano,titulo=excluded.titulo,artista=excluded.artista,"
               "albumartista=excluded.albumartista,album=excluded.album,genero=excluded.genero,formato=excluded.formato,anio=excluded.anio,disco=excluded.disco,numero=excluded.numero,"
               "canales=excluded.canales,frecuencia=excluded.frecuencia,bits=excluded.bits,tasa=excluded.tasa,duracion=excluded.duracion,suelta=min(pistas.suelta,excluded.suelta),"
-              "ntitulo=excluded.ntitulo,nartista=excluded.nartista,nalbum=excluded.nalbum,clave=excluded.clave",
+              "ntitulo=excluded.ntitulo,nartista=excluded.nartista,nalbum=excluded.nalbum,clave=excluded.clave,colaboradores=excluded.colaboradores",
            {p.ruta, mtime, p.tamano, p.titulo, p.artista, p.albumArtista, p.album, p.genero, p.formato, p.anio, p.disco, p.numero, p.canales, p.frecuencia, p.bits, p.tasa, p.duracionMs, suelta ? 1 : 0,
-            normalizar(p.titulo), normalizar(p.albumArtista), normalizar(p.album), normalizar(p.titulo + ' ' + p.artista + ' ' + p.albumArtista + ' ' + p.album + ' ' + p.genero)});
+            normalizar(p.titulo), normalizar(p.albumArtista), normalizar(p.album), normalizar(p.titulo + ' ' + p.artista + ' ' + p.albumArtista + ' ' + p.album + ' ' + p.genero + ' ' + p.colaboradores), p.colaboradores});
 }
 
 qint64 Biblioteca::registrarSuelto(const QString &r) {
