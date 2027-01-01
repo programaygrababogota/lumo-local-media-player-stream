@@ -72,8 +72,8 @@ QMenu::separator { height: 1px; background: %LINEA%; margin: 4px 6px; }
 QCheckBox { spacing: 7px; }
 QRadioButton { spacing: 7px; }
 QRadioButton::indicator { width: 13px; height: 13px; border-radius: 7px; border: 1px solid %TENUE%; background: %LEDF%; }
-QCheckBox::indicator, QListView::indicator { width: 13px; height: 13px; border-radius: 4px; border: 1px solid %TENUE%; background: %LEDF%; }
-QCheckBox::indicator:checked, QListView::indicator:checked, QRadioButton::indicator:checked { background: qradialgradient(cx:0.5,cy:0.4,radius:0.6, stop:0 white, stop:0.35 %LED%, stop:1 %LEDF%); }
+QCheckBox::indicator, QListView::indicator, QTableView::indicator { width: 13px; height: 13px; border-radius: 4px; border: 1px solid %TENUE%; background: %LEDF%; }
+QCheckBox::indicator:checked, QListView::indicator:checked, QTableView::indicator:checked, QRadioButton::indicator:checked { background: qradialgradient(cx:0.5,cy:0.4,radius:0.6, stop:0 white, stop:0.35 %LED%, stop:1 %LEDF%); }
 QLabel#titulo { font-size: 17px; font-weight: bold; color: %TEXTO%; }
 QLabel#tenue { color: %TENUE%; }
 QSplitter::handle { background: %LINEA%; }

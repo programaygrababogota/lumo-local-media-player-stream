@@ -4,6 +4,7 @@
 #include "biblioteca.h"
 #include <QSet>
 #include <atomic>
+#include <functional>
 
 // «Abbey Road (Super Deluxe Edition) [Live at X]» → base «abbey road», edición 5, versiones {live at x}
 struct NombreAnalizado {
@@ -30,6 +31,7 @@ struct GrupoDuplicado {
     QVector<Copia> copias;             // la primera es la recomendada
     bool seguro = false;               // la recomendada contiene todo lo de las demás, con igual o mejor calidad
     qint64 sobrante = 0;               // bytes que se liberarían
+    int repetidas = 0;                 // canciones que también están en la recomendada
 };
 struct OpcionesDuplicados { bool versiones = false, otrosAlbumes = false; };
 struct Analisis {
@@ -37,7 +39,14 @@ struct Analisis {
     QSet<qint64> ids;                  // canciones por resaltar
     QSet<QString> claveAlbumes, nombresArtistas; // «álbum\nartista» y nombres, tal como aparecen en la biblioteca
     int total() const { return int(albumes.size() + canciones.size() + artistas.size()); }
+    int repetidas() const { int n = 0; for (const auto *g : {&albumes, &canciones}) for (const auto &x : *g) n += x.repetidas; return n; }
 };
+// Las canciones borradas salen al instante: solo se vuelven a comparar los grupos que las tenían.
+void podarAnalisis(Analisis &a, const QSet<qint64> &borradas, const std::function<QVector<Pista>(const QVector<qint64> &)> &leer, const QSet<QString> &ignorados, const OpcionesDuplicados &o);
+// Identifica un grupo aunque cambie su cantidad de copias.
+QString claveDeGrupo(const GrupoDuplicado &g);
+// Suma lo que queda de una copia, sin las canciones borradas.
+Copia resumirCopia(const Copia &c, const QVector<Pista> &pistas);
 Analisis analizarDuplicados(const QVector<Pista> &pistas, const QSet<QString> &ignorados, const OpcionesDuplicados &o, const std::atomic<bool> *parar = nullptr);
 
 // Empareja las canciones de dos copias: cada fila tiene una, la otra o ambas (0 si falta).

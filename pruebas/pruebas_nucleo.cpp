@@ -373,6 +373,19 @@ static void duplicados() {
     const auto rep = de(b.canciones, "Repetida");
     comprobar(rep.copias.size() == 3 && !rep.seguro && !rep.aviso.isEmpty(), "con otros álbumes: avisa que uno quedaría incompleto");
     comprobar(analizarDuplicados(v, {banda.firma}, {}).albumes.size() == 1, "respeta «no son duplicados»");
+    { // Borrar canciones sueltas actualiza el conteo al instante y da lo mismo que volver a empezar
+        const auto igualQue = [&](QSet<qint64> fuera, const QString &q, int al, int ca) {
+            auto p = a; QVector<Pista> quedan; for (const auto &x : v) if (!fuera.contains(x.id)) quedan << x;
+            podarAnalisis(p, fuera, [&](const QVector<qint64> &ids) { QVector<Pista> r; for (qint64 i : ids) for (const auto &x : quedan) if (x.id == i) r << x; return r; }, {}, {});
+            const auto n = analizarDuplicados(quedan, {}, {});
+            comprobar(p.albumes.size() == al && p.canciones.size() == ca && p.total() == n.total() && p.repetidas() == n.repetidas() && p.repetidas() < a.repetidas() && p.ids == n.ids && p.claveAlbumes == n.claveAlbumes && p.nombresArtistas == n.nombresArtistas, QString("%1: %6 repetidas de %7; %2 álbumes, %3 canciones (de nuevo: %4, %5)").arg(q).arg(p.albumes.size()).arg(p.canciones.size()).arg(n.albumes.size()).arg(n.canciones.size()).arg(p.repetidas()).arg(a.repetidas()));
+        };
+        igualQue({1}, "borrar una canción de un álbum", 2, 1);
+        igualQue({1, 2, 3}, "el álbum queda con dos canciones: pasan a compararse sueltas", 1, 3);
+        igualQue({1, 2, 3, 4, 5}, "borrar una copia entera", 1, 1);
+        igualQue({26}, "resolver una canción", 2, 0);
+        igualQue({18, 19, 20, 21, 26, 1, 2, 3, 4, 5}, "borrar todo lo sobrante", 0, 0);
+    }
     // De lujo en menor calidad: se recomienda por edición, pero no se marca como segura.
     QVector<Pista> w; id = 0;
     for (int i = 0; i < 4; ++i) w << ficha(++id, "B", "D", i + 1, t[i], "B/D");

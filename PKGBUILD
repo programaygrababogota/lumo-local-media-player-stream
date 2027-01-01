@@ -1,6 +1,6 @@
 # Paquete local de Lumo para CachyOS y Arch Linux.
 pkgname=lumo-reproductor
-pkgver=1.2.0
+pkgver=1.2.1
 pkgrel=1
 pkgdesc="Reproductor de música con estética de los 2000, ecualizador, sonido 7.1 y envío al celular"
 arch=('x86_64')

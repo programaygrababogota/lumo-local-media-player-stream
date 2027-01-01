@@ -56,6 +56,8 @@ Controlador::Controlador(const QString &base, QObject *p)
     qRegisterMetaType<ResultadoBorrado>();
     ModeloPistas::repetidas = &m_analisis.ids;
     m_hilos.setMaxThreadCount(1);
+    m_tAnalisis.setSingleShot(true); m_tAnalisis.setInterval(1500);
+    connect(&m_tAnalisis, &QTimer::timeout, this, &Controlador::analizar);
     connect(&borrador, &Borrador::terminado, this, [this](const ResultadoBorrado &r) { borrador.wait(); protegido("Borrar canciones", [&] { alBorrar(r); }); });
     connect(&organizador, &Organizador::aplicado, this, [this](const QVector<QPair<QString, QString>> &movidas, const QString &, bool) {
         protegido("Organizar", [&] { bib.cambiarRutas(movidas); });
@@ -277,6 +279,7 @@ void Controlador::activarServidor(bool a) {
 
 bool Controlador::libre() {
     if (ocupado()) { avisar("Espera a que termine la tarea en curso"); return false; }
+    m_exploracionCortada |= explorador.isRunning();
     explorador.detener();
     return true;
 }
@@ -301,10 +304,14 @@ void Controlador::alBorrar(const ResultadoBorrado &r) {
         if (sonaba) { if (sigue) reproducirFila(cola.filaDe(sigue), 0, pausa); else motor.detener(); }
         else if (const qint64 n = r.reemplazos.value(m_pista.id)) { m_pista = bib.pista(n); emit pistaCambiada(m_pista); volverAPreparar(); }
         else volverAPreparar();
+        // El conteo cambia ya; el repaso completo viene después, sin detener nada.
+        protegido("Duplicados", [&] { podarAnalisis(m_analisis, fuera, [this](const QVector<qint64> &v) { return bib.pistas(v); }, bib.ignorados(), opcionesDuplicados()); });
         emit bibliotecaCambiada();
-        analizar();
+        emit duplicadosCambiados();
+        if (m_analizando) analizar(); else m_tAnalisis.start();
         m_guardar.start();
     }
+    if (m_exploracionCortada) { m_exploracionCortada = false; explorar(); }
     const auto n = r.borradas.size();
     QString t = n ? QString("%L1 %2. Espacio %3: %4").arg(n).arg(r.definitivo ? (n == 1 ? "canción borrada" : "canciones borradas") : (n == 1 ? "canción movida a la papelera" : "canciones movidas a la papelera"), r.definitivo ? "liberado" : "que se libera al vaciarla", tamanoTexto(r.bytes)) : QString("No se borró ninguna canción");
     if (!r.errores.isEmpty()) t += QString(". %1 sin borrar: %2").arg(r.errores.size()).arg(r.errores[0].section(": ", 1));
@@ -321,6 +328,7 @@ bool Controlador::deshacerOrganizar() { if (!libre()) return false; organizador.
 OpcionesDuplicados Controlador::opcionesDuplicados() const { return {ajustes.value("duplicados/versiones", false).toBool(), ajustes.value("duplicados/otrosAlbumes", false).toBool()}; }
 void Controlador::analizar() {
     if (m_analizando) { m_analizarOtra = true; m_pararAnalisis = true; return; }
+    m_tAnalisis.stop();
     m_analizando = true; m_analizarOtra = false; m_pararAnalisis = false;
     emit duplicadosCambiados();
     m_hilos.start([this, o = opcionesDuplicados()] {
@@ -335,4 +343,12 @@ void Controlador::analizar() {
         }, Qt::QueuedConnection);
     }, -1);
 }
-void Controlador::ignorarDuplicado(const QString &f) { protegido("Duplicados", [&] { bib.ignorarDuplicado(f); analizar(); }); }
+void Controlador::ignorarDuplicado(const QString &f) {
+    protegido("Duplicados", [&] {
+        bib.ignorarDuplicado(f);
+        for (auto *g : {&m_analisis.albumes, &m_analisis.canciones, &m_analisis.artistas}) g->erase(std::remove_if(g->begin(), g->end(), [&](const GrupoDuplicado &x) { return x.firma == f; }), g->end());
+        podarAnalisis(m_analisis, {}, {}, {}, {});
+        emit duplicadosCambiados();
+        if (m_analizando) analizar(); else m_tAnalisis.start();
+    });
+}

@@ -14,7 +14,7 @@ class ModeloPistas : public QAbstractTableModel {
     Q_OBJECT
 public:
     static const QSet<qint64> *repetidas; // posibles duplicados por resaltar
-    enum Columna { Numero, Titulo, Artista, Album, Duracion, Anio, Formato, Columnas };
+    enum Columna { Numero, Titulo, Artista, Album, Duracion, Anio, Formato, Marca, Columnas };
     ModeloPistas(Biblioteca *b, QObject *padre) : QAbstractTableModel(padre), m_b(b) {}
     void setIds(const QVector<qint64> &ids);
     const QVector<qint64> &ids() const { return m_ids; }

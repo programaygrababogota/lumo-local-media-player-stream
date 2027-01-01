@@ -50,7 +50,7 @@ QVariant ModeloPistas::data(const QModelIndex &i, int rol) const {
     return {};
 }
 QVariant ModeloPistas::headerData(int s, Qt::Orientation o, int rol) const {
-    static const char *n[] = {"N.º", "Título", "Artista", "Álbum", "Duración", "Año", "Formato"};
+    static const char *n[] = {"N.º", "Título", "Artista", "Álbum", "Duración", "Año", "Formato", ""};
     if (o == Qt::Horizontal && rol == Qt::DisplayRole && s < Columnas) return QString::fromUtf8(n[s]);
     if (o == Qt::Horizontal && rol == Qt::TextAlignmentRole) return QVariant(Qt::AlignLeft | Qt::AlignVCenter);
     return {};

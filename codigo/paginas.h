@@ -34,7 +34,8 @@ class TablaPistas : public QTableView {
 public:
     TablaPistas(Controlador *c, QWidget *p);
     ModeloPistas *modelo() const { return m_m; }
-    void setIds(const QVector<qint64> &ids);
+    void setIds(const QVector<qint64> &ids); // conserva la selección y el lugar si es la misma lista
+    QWidget *marco();                          // la tabla con su barra de selección, para ponerla en una página
     void setLista(qint64 id) { m_lista = id; } // permite quitar canciones de una lista propia
     QVector<qint64> seleccion() const;
     static void menuComun(QMenu &m, Controlador *c, const QVector<qint64> &ids, QWidget *padre);
@@ -44,11 +45,21 @@ protected:
     void contextMenuEvent(QContextMenuEvent *e) override;
     void keyPressEvent(QKeyEvent *e) override;
     void resizeEvent(QResizeEvent *e) override;
+    void mousePressEvent(QMouseEvent *e) override;
+    void mouseDoubleClickEvent(QMouseEvent *e) override;
 private:
+    bool alternarCasilla(QMouseEvent *e);
+    void contar();
     void quitarSeleccion();
     Controlador *m_c;
     ModeloPistas *m_m;
     qint64 m_lista = 0;
+    QWidget *m_marco = nullptr, *m_barra = nullptr;
+    QLabel *m_cuantas = nullptr;
+    QPushButton *m_bRep = nullptr;
+    QTimer m_tContar;
+    int m_ancla = -1;
+    bool m_casillas = false; // se está eligiendo con las casillas
 };
 
 class PaginaVisual : public Pagina {

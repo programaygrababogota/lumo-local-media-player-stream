@@ -82,7 +82,7 @@ Ventana::Ventana(Controlador *c) : QWidget(nullptr, Qt::Window | Qt::FramelessWi
         connect(b, &QAbstractButton::clicked, this, [this, i] { irA(i); });
     }
     connect(aj, &PaginaAjustes::pielElegida, this, &Ventana::elegirPiel);
-    connect(c, &Controlador::duplicadosCambiados, this, [this] { m_sec[PDuplicados]->setCuenta(m_c->analisis().total()); });
+    connect(c, &Controlador::duplicadosCambiados, this, [this] { const int n = m_c->analisis().repetidas(); m_sec[PDuplicados]->setCuenta(n); m_sec[PDuplicados]->setToolTip(n ? QString("%L1 %2").arg(n).arg(n == 1 ? "canción repetida por revisar" : "canciones repetidas por revisar") : QString()); });
 
     m_cola = new QListView(this); m_cola->setModel(&c->cola); m_cola->setItemDelegate(new DelegadoCola(this)); m_cola->setUniformItemSizes(true); m_cola->setMouseTracking(true);
     m_cola->setSelectionMode(QAbstractItemView::ExtendedSelection); m_cola->setDragDropMode(QAbstractItemView::DragDrop); m_cola->setDefaultDropAction(Qt::MoveAction); m_cola->setDropIndicatorShown(true); m_cola->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel); m_cola->setContextMenuPolicy(Qt::CustomContextMenu); m_cola->setAccessibleName("Cola de reproducción");

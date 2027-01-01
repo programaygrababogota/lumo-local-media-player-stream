@@ -34,7 +34,7 @@ Si una actualización grande de FFmpeg o de Qt impide abrirlo, ejecuta de nuevo 
 
 ## Borrar canciones
 
-Clic derecho sobre canciones, un artista, un género o un álbum y **Borrar del disco…** (o Mayús + Supr en una lista de canciones). Antes de borrar se muestra la lista completa de archivos. Lo normal es que vayan a la papelera; también se puede borrar para siempre.
+Clic derecho sobre canciones, un artista, un género o un álbum y **Borrar del disco…** (o Mayús + Supr en una lista de canciones). Para elegir varias canciones usa las casillas de la izquierda; con Mayús se marca todo un tramo, y el encabezado las marca todas. Antes de borrar se muestra la lista completa de archivos. Lo normal es que vayan a la papelera; también se puede borrar para siempre.
 
 - Si un archivo cambió desde la última exploración, no se borra.
 - Una carpeta que queda sin música se retira con su carátula. Si tiene cualquier otra cosa, se respeta.
@@ -48,6 +48,9 @@ Lumo compara la biblioteca en segundo plano y marca lo repetido en las listas. L
 - Las versiones en vivo, acústicas, remezclas, demos y similares no se tratan como repeticiones, salvo que actives esa opción. Aun así, una versión en vivo solo se compara con otra igual.
 - Recomienda conservar la edición más completa (especial, extendida, de lujo), luego la que tiene más canciones y luego la de mejor sonido. Avisa si la otra copia tiene algo que la recomendada no.
 - **Marcar los seguros** elige los grupos en los que la copia recomendada contiene todo lo demás con calidad igual o similar, para borrar lo sobrante de una vez. Las canciones que solo existan en la copia sobrante se conservan.
+
+- Para borrar canciones puntuales, márcalas con un clic en cualquiera de los dos lados y usa **Borrar las marcadas**. La página se queda en ese álbum hasta que elijas otro.
+- El número junto a «Duplicados» es la cantidad de canciones repetidas por revisar, y baja a medida que las borras.
 
 Los duplicados se detectan por sus etiquetas: revisa la comparación antes de borrar.
 

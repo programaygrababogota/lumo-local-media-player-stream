@@ -96,6 +96,7 @@ private:
     QString m_base;
     Analisis m_analisis;
     std::atomic<bool> m_pararAnalisis{false};
-    bool m_analizando = false, m_analizarOtra = false;
+    bool m_analizando = false, m_analizarOtra = false, m_exploracionCortada = false;
+    QTimer m_tAnalisis; // tras varios borrados seguidos se repasa la biblioteca una sola vez
     QThreadPool m_hilos;
 };

@@ -17,6 +17,7 @@
 #include <QInputDialog>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -40,6 +41,18 @@ bool preguntar(QWidget *padre, const QString &titulo, const QString &texto, cons
 
 // ---------------------------------------------------------------- tabla
 
+// La casilla muestra si la fila está seleccionada; no hay dos selecciones distintas.
+class DelegadoCasilla : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+protected:
+    void initStyleOption(QStyleOptionViewItem *o, const QModelIndex &i) const override {
+        QStyledItemDelegate::initStyleOption(o, i);
+        o->features |= QStyleOptionViewItem::HasCheckIndicator;
+        o->checkState = o->state & QStyle::State_Selected ? Qt::Checked : Qt::Unchecked;
+    }
+};
+
 TablaPistas::TablaPistas(Controlador *c, QWidget *p) : QTableView(p), m_c(c), m_m(new ModeloPistas(&c->bib, this)) {
     setModel(m_m);
     setSelectionBehavior(SelectRows); setSelectionMode(ExtendedSelection);
@@ -51,21 +64,95 @@ TablaPistas::TablaPistas(Controlador *c, QWidget *p) : QTableView(p), m_c(c), m_
     verticalHeader()->setDefaultSectionSize(24);
     horizontalHeader()->setHighlightSections(false);
     horizontalHeader()->setMinimumSectionSize(30);
+    setItemDelegateForColumn(ModeloPistas::Marca, new DelegadoCasilla(this));
+    horizontalHeader()->moveSection(ModeloPistas::Marca, 0);
+    horizontalHeader()->setSectionsClickable(true);
+    connect(horizontalHeader(), &QHeaderView::sectionClicked, this, [this](int s) {
+        if (s != ModeloPistas::Marca) return;
+        m_casillas = true;
+        if (selectionModel()->selectedRows().size() == m_m->rowCount()) clearSelection(); else selectAll();
+    });
+    m_tContar.setSingleShot(true); m_tContar.setInterval(0);
+    connect(&m_tContar, &QTimer::timeout, this, &TablaPistas::contar);
+    connect(selectionModel(), &QItemSelectionModel::selectionChanged, &m_tContar, qOverload<>(&QTimer::start));
+    connect(m_m, &QAbstractItemModel::modelReset, &m_tContar, qOverload<>(&QTimer::start));
     connect(this, &QTableView::doubleClicked, this, [this](const QModelIndex &i) { m_c->reproducirIds(m_m->ids(), i.row()); });
     connect(c, &Controlador::pistaCambiada, this, [this](const Pista &p) { m_m->setSonando(p.id); });
     connect(c, &Controlador::duplicadosCambiados, this, [this] { m_m->refrescar(); });
 }
 void TablaPistas::setIds(const QVector<qint64> &ids) {
+    const auto sel = seleccion();
+    const int fila = currentIndex().row(), y = verticalScrollBar()->value();
+    bool misma = false;
+    if (fila >= 0 || y > 0 || !sel.isEmpty()) {
+        const QSet<qint64> antes(m_m->ids().begin(), m_m->ids().end());
+        for (qsizetype i = 0; i < ids.size() && i < 300 && !misma; ++i) misma = antes.contains(ids[i]);
+    }
     m_m->setIds(ids);
     m_m->setSonando(m_c->actual().id);
+    if (!misma) { m_casillas = false; m_ancla = -1; return; }
+    if (fila >= 0) selectionModel()->setCurrentIndex(m_m->index(std::min(fila, int(ids.size()) - 1), ModeloPistas::Titulo), QItemSelectionModel::NoUpdate);
+    if (!sel.isEmpty()) {
+        const QSet<qint64> q(sel.begin(), sel.end());
+        QItemSelection s;
+        for (int i = 0; i < ids.size(); ++i) if (q.contains(ids[i])) { int j = i; while (j + 1 < ids.size() && q.contains(ids[j + 1])) ++j; s.select(m_m->index(i, 0), m_m->index(j, ModeloPistas::Columnas - 1)); i = j; }
+        selectionModel()->select(s, QItemSelectionModel::ClearAndSelect);
+    }
+    updateGeometries();
+    verticalScrollBar()->setValue(y);
 }
+QWidget *TablaPistas::marco() {
+    if (m_marco) return m_marco;
+    m_marco = new QWidget(parentWidget());
+    auto *l = new QVBoxLayout(m_marco); l->setContentsMargins(0, 0, 0, 0); l->setSpacing(4); l->addWidget(this, 1);
+    m_barra = new QWidget(m_marco); auto *h = new QHBoxLayout(m_barra); h->setContentsMargins(8, 2, 4, 2); h->setSpacing(5);
+    m_cuantas = rotulo({}, "", m_barra); m_cuantas->setWordWrap(false); m_cuantas->setMinimumWidth(40); m_cuantas->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_bRep = boton("Reproducir", m_barra); auto *co = boton("A la cola", m_barra), *bo = boton("Borrar…", m_barra), *na = boton("Ninguna", m_barra);
+    bo->setToolTip("Borrar del disco las canciones seleccionadas"); na->setToolTip("Quitar la selección");
+    h->addWidget(m_cuantas, 1); h->addWidget(m_bRep); h->addWidget(co); h->addWidget(bo); h->addWidget(na);
+    connect(m_bRep, &QPushButton::clicked, this, [this] { m_c->reproducirIds(seleccion(), 0); });
+    connect(co, &QPushButton::clicked, this, [this] { m_c->cola.agregar(seleccion()); });
+    connect(bo, &QPushButton::clicked, this, [this] { confirmarBorrado(this, m_c, seleccion()); });
+    connect(na, &QPushButton::clicked, this, [this] { clearSelection(); });
+    l->addWidget(m_barra); m_barra->hide();
+    return m_marco;
+}
+void TablaPistas::contar() {
+    if (!m_barra) return;
+    const auto ids = seleccion();
+    if (ids.isEmpty()) m_casillas = false;
+    // Un clic normal no mueve nada; la barra aparece al elegir varias o al usar las casillas.
+    m_barra->setVisible(ids.size() > 1 || m_casillas);
+    if (!m_barra->isVisibleTo(m_marco)) return;
+    qint64 b = 0;
+    if (ids.size() <= 5000) protegido("Selección", [&] { for (const auto &p : m_c->bib.pistas(ids)) b += p.tamano; });
+    m_cuantas->setText(QString("%L1 %2%3").arg(ids.size()).arg(ids.size() == 1 ? "seleccionada" : "seleccionadas", b ? " · " + tamanoTexto(b) : QString()));
+    m_bRep->setVisible(m_marco->width() > 520);
+}
+bool TablaPistas::alternarCasilla(QMouseEvent *e) {
+    const QModelIndex i = indexAt(e->position().toPoint());
+    if (e->button() != Qt::LeftButton || !i.isValid() || i.column() != ModeloPistas::Marca) { if (i.isValid()) m_ancla = i.row(); return false; }
+    m_casillas = true;
+    auto *s = selectionModel();
+    if (e->modifiers() & Qt::ShiftModifier && m_ancla >= 0 && m_ancla < m_m->rowCount()) s->select(QItemSelection(m_m->index(std::min(m_ancla, i.row()), 0), m_m->index(std::max(m_ancla, i.row()), ModeloPistas::Columnas - 1)), QItemSelectionModel::Select);
+    else s->select(i, QItemSelectionModel::Toggle | QItemSelectionModel::Rows);
+    m_ancla = i.row();
+    s->setCurrentIndex(i, QItemSelectionModel::NoUpdate);
+    m_tContar.start();
+    e->accept();
+    return true;
+}
+void TablaPistas::mousePressEvent(QMouseEvent *e) { if (!alternarCasilla(e)) QTableView::mousePressEvent(e); }
+void TablaPistas::mouseDoubleClickEvent(QMouseEvent *e) { if (!alternarCasilla(e)) QTableView::mouseDoubleClickEvent(e); }
 void TablaPistas::resizeEvent(QResizeEvent *e) {
     QTableView::resizeEvent(e);
     const int w = viewport()->width();
     const bool ancho = w > 620;
     setColumnHidden(ModeloPistas::Anio, !ancho); setColumnHidden(ModeloPistas::Formato, w < 480); setColumnHidden(ModeloPistas::Album, w < 400);
-    const int fijo = 40 + 66 + (ancho ? 48 : 0) + (w < 480 ? 0 : 94), l = std::max(150, w - fijo);
-    setColumnWidth(ModeloPistas::Numero, 40); setColumnWidth(ModeloPistas::Duracion, 66); setColumnWidth(ModeloPistas::Anio, 48); setColumnWidth(ModeloPistas::Formato, 94);
+    setColumnWidth(ModeloPistas::Marca, 30);
+    if (m_bRep) m_bRep->setVisible(w > 520);
+    const int fijo = 30 + 40 + 66 + (ancho ? 56 : 0) + (w < 480 ? 0 : 94), l = std::max(150, w - fijo);
+    setColumnWidth(ModeloPistas::Numero, 40); setColumnWidth(ModeloPistas::Duracion, 66); setColumnWidth(ModeloPistas::Anio, 56); setColumnWidth(ModeloPistas::Formato, 94);
     const int a = w < 400 ? 0 : l * 28 / 100, r = l * (w < 400 ? 40 : 30) / 100;
     setColumnWidth(ModeloPistas::Album, a); setColumnWidth(ModeloPistas::Artista, r); setColumnWidth(ModeloPistas::Titulo, l - a - r);
 }
@@ -173,7 +260,7 @@ PaginaGrupos::PaginaGrupos(Clase k, Controlador *c, QWidget *p) : Pagina(c, p), 
     v->addWidget(m_l, 1);
     if (k == Listas) { auto *b = boton("Lista nueva…", iz); v->addWidget(b); connect(b, &QPushButton::clicked, this, [this] { bool ok = false; const QString n = QInputDialog::getText(this, "Lista nueva", "Nombre de la lista:", QLineEdit::Normal, {}, &ok).trimmed(); if (ok && !n.isEmpty()) protegido("Listas", [&] { m_c->bib.crearLista(n); refrescar(); }); }); }
     m_t = new TablaPistas(c, s);
-    s->addWidget(iz); s->addWidget(m_t); s->setStretchFactor(1, 1); s->setSizes({190, 600});
+    s->addWidget(iz); s->addWidget(m_t->marco()); s->setStretchFactor(1, 1); s->setSizes({190, 600});
     l->addWidget(s);
     m_vacio = rotulo(k == Listas ? "Crea una lista, o selecciona canciones y elige «Agregar a una lista»." : "Tu música aparecerá aquí cuando agregues una carpeta en «Ajustes».", "tenue", this); m_vacio->setAlignment(Qt::AlignCenter); l->addWidget(m_vacio);
     connect(c, &Controlador::duplicadosCambiados, m_l->viewport(), qOverload<>(&QWidget::update));
@@ -206,7 +293,7 @@ void PaginaGrupos::refrescar() {
         const Grupo previo = i.isValid() ? m_g->grupo(i.row()) : Grupo{};
         const int y = m_l->verticalScrollBar()->value();
         m_g->setGrupos(g);
-        int fila = 0;
+        int fila = std::clamp(i.row(), 0, std::max(0, int(g.size()) - 1)); // si ya no está, el que quedó en su lugar
         for (int k = 0; k < g.size(); ++k) if (m_k == Listas ? g[k].id == previo.id : g[k].nombre == previo.nombre) { fila = k; break; }
         if (!g.isEmpty()) m_l->setCurrentIndex(m_g->index(fila));
         m_l->verticalScrollBar()->setValue(y);
@@ -235,7 +322,7 @@ PaginaAlbumes::PaginaAlbumes(Controlador *c, QWidget *p) : Pagina(c, p) {
     bs->addWidget(rep); bs->addWidget(agr); bs->addWidget(vol); bs->addStretch();
     tx->addStretch(); tx->addWidget(m_titulo); tx->addWidget(m_det); tx->addSpacing(6); tx->addLayout(bs); tx->addStretch();
     h->addWidget(m_im); h->addSpacing(8); h->addLayout(tx, 1); v->addLayout(h);
-    m_t = new TablaPistas(c, d); v->addWidget(m_t, 1); m_s->addWidget(d);
+    m_t = new TablaPistas(c, d); v->addWidget(m_t->marco(), 1); m_s->addWidget(d);
     connect(rep, &QPushButton::clicked, this, [this] { m_c->reproducirIds(m_t->modelo()->ids(), 0); });
     connect(agr, &QPushButton::clicked, this, [this] { m_c->cola.agregar(m_t->modelo()->ids()); });
     connect(vol, &QPushButton::clicked, this, [this] { m_s->setCurrentIndex(0); });
@@ -270,7 +357,7 @@ void PaginaAlbumes::refrescar() {
         m_g->setGrupos(g);
         m_l->doItemsLayout();
         m_l->verticalScrollBar()->setValue(y);
-        if (m_s->currentIndex() == 1) m_t->setIds(m_c->bib.idsDeAlbum(m_abierto.nombre, m_abierto.detalle));
+        if (m_s->currentIndex() == 1) { const auto ids = m_c->bib.idsDeAlbum(m_abierto.nombre, m_abierto.detalle); if (ids.isEmpty()) m_s->setCurrentIndex(0); else abrir(m_abierto); }
     });
 }
 
@@ -278,7 +365,7 @@ void PaginaAlbumes::refrescar() {
 
 PaginaCanciones::PaginaCanciones(Controlador *c, QWidget *p) : Pagina(c, p) {
     auto *l = new QVBoxLayout(this); l->setContentsMargins(4, 4, 4, 2); l->setSpacing(2);
-    m_t = new TablaPistas(c, this); l->addWidget(m_t, 1);
+    m_t = new TablaPistas(c, this); l->addWidget(m_t->marco(), 1);
     m_n = rotulo({}, "tenue", this); m_n->setContentsMargins(8, 0, 0, 2); l->addWidget(m_n);
     m_t->horizontalHeader()->setSectionsClickable(true);
     m_t->horizontalHeader()->setToolTip("Clic en un encabezado para ordenar");

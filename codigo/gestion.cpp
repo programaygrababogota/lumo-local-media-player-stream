@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "gestion.h"
 #include "registro.h"
+#include <QApplication>
 #include <QButtonGroup>
 #include <QDesktopServices>
 #include <QDialog>
@@ -9,9 +10,11 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QKeyEvent>
 #include <QMenu>
 #include <QPainter>
 #include <QRadioButton>
+#include <QScrollBar>
 #include <QSplitter>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -123,7 +126,29 @@ void ModeloComparacion::poner(const QVector<Pista> &a, const QVector<Pista> &b) 
     if (a.size() == 1 && b.size() == 1) m_f.append({a[0], b[0]}); // en canciones, la pareja ya se decidió
     else for (const auto &[x, y] : emparejar(a, b)) m_f.append({h.value(x), h.value(y)});
     std::stable_sort(m_f.begin(), m_f.end(), [](const auto &x, const auto &y) { const Pista &p = x.first.id ? x.first : x.second, &q = y.first.id ? y.first : y.second; return std::pair(p.disco, p.numero) < std::pair(q.disco, q.numero); });
+    QSet<qint64> quedan;
+    for (qint64 id : std::as_const(m_sel)) if (h.contains(id)) quedan.insert(id);
+    m_sel = quedan;
     endResetModel();
+    emit marcasCambiadas();
+}
+void ModeloComparacion::marcar(const QModelIndex &i, bool si) { if (const qint64 id = idEn(i); id && i.column() != Num) { if (si) m_sel.insert(id); else m_sel.remove(id); avisar(); } }
+void ModeloComparacion::marcarRango(int de, int a, bool der, bool si) {
+    for (int f = std::max(0, std::min(de, a)); f <= std::min(rowCount() - 1, std::max(de, a)); ++f) if (const qint64 id = der ? m_f[f].second.id : m_f[f].first.id) { if (si) m_sel.insert(id); else m_sel.remove(id); }
+    avisar();
+}
+bool ModeloComparacion::todas(bool der) const { for (const auto &[a, b] : m_f) if (const qint64 id = der ? b.id : a.id; id && !m_sel.contains(id)) return false; return true; }
+QVector<qint64> ModeloComparacion::marcadasEnOrden() const {
+    QVector<qint64> r;
+    for (const auto &[a, b] : m_f) for (qint64 id : {a.id, b.id}) if (id && m_sel.contains(id)) r << id;
+    return r;
+}
+// La copia que queda de cada canción por borrar; nada si también se borra o si no existe.
+QHash<qint64, qint64> ModeloComparacion::parejasDe(const QVector<qint64> &ids) const {
+    const QSet<qint64> q(ids.begin(), ids.end());
+    QHash<qint64, qint64> r;
+    for (const auto &[a, b] : m_f) { if (q.contains(a.id) && b.id && !q.contains(b.id)) r.insert(a.id, b.id); if (q.contains(b.id) && a.id && !q.contains(a.id)) r.insert(b.id, a.id); }
+    return r;
 }
 QVariant ModeloComparacion::data(const QModelIndex &i, int rol) const {
     if (!i.isValid()) return {};
@@ -136,6 +161,7 @@ QVariant ModeloComparacion::data(const QModelIndex &i, int rol) const {
         case TituloA: case TituloB: return p.id ? p.titulo : QString("— no está en esta copia —");
         default: return p.id ? QString("%1 · %2 · %3").arg(duracionTexto(p.duracionMs), p.formato.toUpper(), tamanoCorto(p.tamano)) : QString();
     }
+    if (rol == Qt::CheckStateRole && (i.column() == TituloA || i.column() == TituloB) && p.id) return m_sel.contains(p.id) ? Qt::Checked : Qt::Unchecked;
     if (rol == Qt::ToolTipRole) return p.ruta;
     if (rol == Qt::ForegroundRole && !p.id) return piel().tenue;
     if (rol == Qt::ForegroundRole && i.column() != Num && !(der ? f.first : f.second).id) return piel().panel.lightness() > 128 ? QColor("#b45a00") : QColor("#ffb45c"); // solo existe aquí
@@ -144,6 +170,7 @@ QVariant ModeloComparacion::data(const QModelIndex &i, int rol) const {
 QVariant ModeloComparacion::headerData(int s, Qt::Orientation o, int rol) const {
     static const char *n[] = {"N.º", "Izquierda", "Detalles", "Derecha", "Detalles"};
     if (o == Qt::Horizontal && rol == Qt::DisplayRole) return QString::fromUtf8(n[s]);
+    if (o == Qt::Horizontal && rol == Qt::ToolTipRole && (s == TituloA || s == TituloB)) return QString("Clic para marcar o desmarcar todas las de este lado");
     if (o == Qt::Horizontal && rol == Qt::TextAlignmentRole) return QVariant(Qt::AlignLeft | Qt::AlignVCenter);
     return {};
 }
@@ -152,7 +179,7 @@ PaginaDuplicados::PaginaDuplicados(Controlador *c, QWidget *p) : Pagina(c, p) {
     auto *l = new QVBoxLayout(this); l->setContentsMargins(8, 6, 8, 6); l->setSpacing(6);
     auto *h = new QHBoxLayout; h->setSpacing(5);
     auto *grupo = new QButtonGroup(this); // no «autoExclusive»: Qt lo mezclaría con las secciones de la barra lateral
-    for (int i = 0; i < 3; ++i) { auto *b = boton({}, this); b->setCheckable(true); grupo->addButton(b); m_tabs[size_t(i)] = b; h->addWidget(b); connect(b, &QPushButton::clicked, this, [this, i] { m_clase = i; m_firma.clear(); llenar(); }); }
+    for (int i = 0; i < 3; ++i) { auto *b = boton({}, this); b->setCheckable(true); grupo->addButton(b); m_tabs[size_t(i)] = b; h->addWidget(b); connect(b, &QPushButton::clicked, this, [this, i] { m_clase = i; m_hay = m_fijo = false; m_m->desmarcar(); m_l->clear(); llenar(); }); }
     m_tabs[0]->setChecked(true);
     m_estado = rotulo({}, "tenue", this); m_estado->setWordWrap(false); h->addSpacing(8); h->addWidget(m_estado, 1);
     l->addLayout(h);
@@ -188,13 +215,15 @@ PaginaDuplicados::PaginaDuplicados(Controlador *c, QWidget *p) : Pagina(c, p) {
     for (int i : {1, 3}) m_t->horizontalHeader()->setSectionResizeMode(i, QHeaderView::Stretch);
     for (int i : {2, 4}) { m_t->horizontalHeader()->setSectionResizeMode(i, QHeaderView::Fixed); m_t->setColumnWidth(i, 148); }
     d->addWidget(m_t, 1);
-    m_conservar = new QCheckBox("Al borrar una copia, conservar las canciones que no estén en la otra", de); m_conservar->setChecked(true); d->addWidget(m_conservar);
+    m_conservar = new QCheckBox("Al borrar una copia, conservar las canciones que no estén en la otra", de); m_conservar->setChecked(true);
+    auto *pie = new QHBoxLayout; pie->setSpacing(5); m_bNinguna = boton("Ninguna", de); m_bNinguna->setToolTip("Quitar las marcas"); m_bBorrarSel = boton("Borrar las marcadas…", de); m_bBorrarSel->setToolTip("Marca canciones con un clic. Con la tecla Mayús se marca todo un tramo.");
+    pie->addWidget(m_conservar, 1); pie->addWidget(m_bNinguna); pie->addWidget(m_bBorrarSel); d->addLayout(pie);
     s->addWidget(iz); s->addWidget(de); s->setStretchFactor(1, 1); s->setSizes({230, 640});
 
-    connect(m_l, &QListWidget::currentRowChanged, this, [this] { if (!m_llenando) { if (const auto *x = actual()) m_firma = x->firma; m_cual->setCurrentIndex(0); mostrar(); } });
-    connect(m_l, &QListWidget::itemChanged, this, [this](QListWidgetItem *i) { if (m_llenando) return; const QString f = grupos()[m_l->row(i)].firma; if (i->checkState() == Qt::Checked) m_marcados.insert(f); else m_marcados.remove(f); contarMarcados(); });
+    connect(m_l, &QListWidget::currentRowChanged, this, [this](int f) { if (!m_llenando) mostrarGrupo(f); });
+    connect(m_l, &QListWidget::itemChanged, this, [this](QListWidgetItem *i) { const int k = i->data(Qt::UserRole).toInt(); if (m_llenando || k < 0 || k >= grupos().size()) return; const QString f = grupos()[k].firma; if (i->checkState() == Qt::Checked) m_marcados.insert(f); else m_marcados.remove(f); contarMarcados(); });
     connect(m_cual, &QComboBox::currentIndexChanged, this, [this] { if (!m_llenando) mostrar(); });
-    connect(m_no, &QPushButton::clicked, this, [this] { if (const auto *x = actual()) m_c->ignorarDuplicado(x->firma); });
+    connect(m_no, &QPushButton::clicked, this, [this] { if (const auto *x = actual()) { const QString f = x->firma; m_fijo = false; m_c->ignorarDuplicado(f); } });
     connect(m_borrarA, &QPushButton::clicked, this, [this] { borrarCopia(true); });
     connect(m_borrarB, &QPushButton::clicked, this, [this] { borrarCopia(false); });
     connect(m_masivo, &QPushButton::clicked, this, [this] { borrarMarcados(); });
@@ -204,16 +233,31 @@ PaginaDuplicados::PaginaDuplicados(Controlador *c, QWidget *p) : Pagina(c, p) {
         connect(a ? m_oirA : m_oirB, &QPushButton::clicked, this, [this, copia, a] { if (const auto *x = copia(a)) m_c->reproducirIds(x->ids, 0); });
         connect(a ? m_verA : m_verB, &QPushButton::clicked, this, [this, copia, a] { if (const auto *x = copia(a)) protegido("Abrir carpeta", [&] { QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(m_c->bib.pista(x->ejemplo).ruta).absolutePath())); }); });
     }
+    // Un clic marca o desmarca; el doble clic reproduce y deja la marca como estaba.
+    connect(m_t, &QTableView::clicked, this, [this](const QModelIndex &i) {
+        if (i.column() == ModeloComparacion::Num || !m_m->idEn(i)) return;
+        const bool der = i.column() >= ModeloComparacion::TituloB, si = !m_m->marcada(m_m->idEn(i));
+        if (QApplication::keyboardModifiers() & Qt::ShiftModifier && m_ancla >= 0 && m_anclaDer == der) m_m->marcarRango(m_ancla, i.row(), der, true);
+        else m_m->marcar(i, si);
+        m_ancla = i.row(); m_anclaDer = der;
+    });
+    m_t->horizontalHeader()->setSectionsClickable(true);
+    connect(m_t->horizontalHeader(), &QHeaderView::sectionClicked, this, [this](int s) { if (s == ModeloComparacion::TituloA || s == ModeloComparacion::TituloB) { const bool der = s == ModeloComparacion::TituloB; m_m->marcarRango(0, m_m->rowCount() - 1, der, !m_m->todas(der)); } });
+    m_t->installEventFilter(this);
+    connect(m_m, &ModeloComparacion::marcasCambiadas, this, [this] { contarCanciones(); });
+    connect(m_bNinguna, &QPushButton::clicked, this, [this] { m_m->desmarcar(); });
+    connect(m_bBorrarSel, &QPushButton::clicked, this, [this] { borrarCanciones(m_m->marcadasEnOrden()); });
     connect(m_t, &QTableView::doubleClicked, this, [this](const QModelIndex &i) { if (const qint64 id = m_m->idEn(i)) m_c->reproducirIds({id}, 0); });
     connect(m_t, &QWidget::customContextMenuRequested, this, [this](const QPoint &q) {
         const auto i = m_t->indexAt(q);
-        const qint64 id = m_m->idEn(i), otra = m_m->pareja(i);
+        const qint64 id = m_m->idEn(i);
         if (!id) return;
         QMenu m(this);
         m.addAction("Reproducir", this, [this, id] { m_c->reproducirIds({id}, 0); });
         m.addAction("Ver carpeta", this, [this, id] { protegido("Abrir carpeta", [&] { QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(m_c->bib.pista(id).ruta).absolutePath())); }); });
         m.addSeparator();
-        m.addAction("Borrar solo esta canción…", this, [this, id, otra] { confirmarBorrado(this, m_c, {id}, otra ? QHash<qint64, qint64>{{id, otra}} : QHash<qint64, qint64>{}); });
+        m.addAction("Borrar solo esta canción…", this, [this, id] { borrarCanciones({id}); });
+        if (const auto n = m_m->marcadas().size()) m.addAction(QString("Borrar las marcadas (%1)…").arg(n), this, [this] { borrarCanciones(m_m->marcadasEnOrden()); });
         m.exec(m_t->viewport()->mapToGlobal(q));
     });
     connect(c, &Controlador::duplicadosCambiados, this, [this] { llenar(); });
@@ -221,7 +265,7 @@ PaginaDuplicados::PaginaDuplicados(Controlador *c, QWidget *p) : Pagina(c, p) {
     llenar();
 }
 const QVector<GrupoDuplicado> &PaginaDuplicados::grupos() const { const auto &a = m_c->analisis(); return m_clase == 0 ? a.albumes : m_clase == 1 ? a.canciones : a.artistas; }
-const GrupoDuplicado *PaginaDuplicados::actual() const { const int i = m_l->currentRow(); return i >= 0 && i < grupos().size() ? &grupos()[i] : nullptr; }
+const GrupoDuplicado *PaginaDuplicados::actual() const { return m_hay ? &m_ver : nullptr; }
 void PaginaDuplicados::refrescar() { llenar(); }
 
 void PaginaDuplicados::llenar() {
@@ -231,36 +275,92 @@ void PaginaDuplicados::llenar() {
     for (size_t i = 0; i < 3; ++i) m_tabs[i]->setText(QString("%1 (%L2)").arg(QString::fromUtf8(n[i])).arg(t[i]));
     const auto &g = grupos();
     m_llenando = true;
-    const int antes = m_l->currentRow();
+    const int antes = m_l->currentRow(), y = m_l->verticalScrollBar()->value();
     m_l->clear();
+    const auto agregar = [&](const GrupoDuplicado &x, int k) {
+        auto *w = new QListWidgetItem(x.nombre + '\n' + (k < 0 ? QString("Ya no está repetido") : m_clase == 0 ? QString("%1 · %2").arg(x.repetidas).arg(x.artista) : x.artista));
+        w->setSizeHint({120, 38});
+        w->setData(Qt::UserRole, k);
+        w->setToolTip(x.nombre + '\n' + x.artista + '\n' + x.motivo + (x.repetidas ? QString("\n%1").arg(cuantas(x.repetidas, "canción repetida", "canciones repetidas")) : QString()) + (x.aviso.isEmpty() ? "" : '\n' + x.aviso));
+        if (m_clase != 2 && k >= 0) { w->setFlags(w->flags() | Qt::ItemIsUserCheckable); w->setCheckState(m_marcados.contains(x.firma) ? Qt::Checked : Qt::Unchecked); }
+        m_l->addItem(w);
+    };
+    const QString clave = m_hay ? claveDeGrupo(m_ver) : QString();
     int fila = -1;
-    for (int i = 0; i < g.size(); ++i) {
-        auto *x = new QListWidgetItem(g[i].nombre + '\n' + g[i].artista);
-        x->setSizeHint({120, 38});
-        x->setToolTip(g[i].nombre + '\n' + g[i].artista + '\n' + g[i].motivo + (g[i].aviso.isEmpty() ? "" : '\n' + g[i].aviso));
-        if (m_clase != 2) { x->setFlags(x->flags() | Qt::ItemIsUserCheckable); x->setCheckState(m_marcados.contains(g[i].firma) ? Qt::Checked : Qt::Unchecked); }
-        m_l->addItem(x);
-        if (g[i].firma == m_firma) fila = i;
+    for (int i = 0; i < g.size(); ++i) { agregar(g[i], i); if (m_hay && claveDeGrupo(g[i]) == clave) fila = i; }
+    if (m_hay && m_fijo) {
+        // Se borraron canciones sueltas: se queda en el mismo álbum, con los mismos lados, hasta que elijas otro.
+        protegido("Comparar duplicados", [&] { for (Copia &c : m_ver.copias) c = resumirCopia(c, m_c->bib.pistas(c.ids)); });
+        if (fila < 0) {
+            fila = std::clamp(antes, 0, int(g.size()));
+            agregar(m_ver, -1);
+            m_l->insertItem(fila, m_l->takeItem(m_l->count() - 1));
+        } else { m_ver.firma = g[fila].firma; m_ver.aviso = g[fila].aviso; m_ver.motivo = g[fila].motivo; m_ver.seguro = g[fila].seguro; }
+    } else {
+        // Si el grupo ya se resolvió, se pasa al que quedó en su lugar.
+        if (fila < 0 && !g.isEmpty()) { fila = std::clamp(antes, 0, int(g.size()) - 1); m_cual->setCurrentIndex(0); }
+        m_hay = fila >= 0;
+        if (m_hay) m_ver = g[fila];
     }
-    // Si el grupo ya se resolvió, se pasa al que quedó en su lugar.
-    if (fila < 0 && !g.isEmpty()) fila = std::clamp(antes, 0, int(g.size()) - 1);
     m_l->setCurrentRow(fila);
+    m_l->verticalScrollBar()->setValue(y);
     m_llenando = false;
-    if (const auto *x = actual()) m_firma = x->firma;
-    m_cuerpo->setVisible(!g.isEmpty()); m_vacio->setVisible(g.isEmpty());
+    m_cuerpo->setVisible(m_l->count() > 0); m_vacio->setVisible(m_l->count() == 0);
     m_vacio->setText(m_c->analizando() ? "Comparando tu biblioteca…" : m_clase == 2 ? "No hay artistas escritos de dos formas." : "No hay nada repetido aquí.");
     qint64 b = 0;
-    for (const auto &x : g) b += x.sobrante;
-    m_estado->setText(m_c->analizando() ? "Comparando…" : b ? "Sobran " + tamanoTexto(b) : QString());
+    int rep = 0;
+    for (const auto &x : g) { b += x.sobrante; rep += x.repetidas; }
+    m_estado->setText((b ? QString(rep == 1 ? "Sobra %1 · %2" : "Sobran %1 · %2").arg(cuantas(rep), tamanoTexto(b)) : QString()) + (m_c->analizando() ? (b ? " · comparando…" : "Comparando…") : ""));
     m_seguros->setVisible(m_clase != 2); m_masivo->setVisible(m_clase != 2);
-    m_cual->setCurrentIndex(0);
     contarMarcados();
     mostrar();
+}
+void PaginaDuplicados::mostrarGrupo(int f) {
+    auto *w = m_l->item(f);
+    if (!w) return;
+    const int k = w->data(Qt::UserRole).toInt();
+    if (k < 0 || k >= grupos().size()) return; // el que ya se está viendo
+    const bool otro = !m_hay || claveDeGrupo(grupos()[k]) != claveDeGrupo(m_ver);
+    const bool sobra = m_fijo && otro;
+    m_ver = grupos()[k]; m_hay = true;
+    if (otro) { m_fijo = false; m_ancla = -1; m_m->desmarcar(); }
+    m_llenando = true; m_cual->setCurrentIndex(0); m_llenando = false;
+    mostrar();
+    // El que ya no estaba repetido sale de la lista al dejarlo.
+    if (sobra) QTimer::singleShot(0, this, [this] { llenar(); });
+}
+void PaginaDuplicados::contarCanciones() {
+    const auto n = m_m->marcadas().size();
+    m_bBorrarSel->setEnabled(n > 0); m_bNinguna->setVisible(n > 0);
+    m_bBorrarSel->setText(n ? QString("Borrar las marcadas (%1)…").arg(n) : "Borrar las marcadas…");
+}
+void PaginaDuplicados::borrarCanciones(const QVector<qint64> &ids) {
+    if (ids.isEmpty()) return;
+    const auto par = m_m->parejasDe(ids);
+    const auto solas = ids.size() - par.size();
+    const QString nota = solas ? QString("Atención: %1 %2 y no %3 otra copia en esta comparación.").arg(cuantas(solas), solas == 1 ? "se pierde" : "se pierden", solas == 1 ? "queda" : "quedan") : QString();
+    const bool antes = m_fijo;
+    m_fijo = true; // borrar canciones sueltas no cambia de álbum
+    if (!confirmarBorrado(this, m_c, ids, par, nota)) m_fijo = antes;
+}
+bool PaginaDuplicados::eventFilter(QObject *o, QEvent *e) {
+    if (o == m_t && (e->type() == QEvent::ShortcutOverride || e->type() == QEvent::KeyPress)) {
+        const int k = static_cast<QKeyEvent *>(e)->key();
+        if (k == Qt::Key_Space || k == Qt::Key_Delete) {
+            if (e->type() == QEvent::ShortcutOverride) { e->accept(); return true; }
+            const auto i = m_t->currentIndex();
+            if (k == Qt::Key_Space) { if (const qint64 id = m_m->idEn(i)) m_m->marcar(i, !m_m->marcada(id)); }
+            else if (!m_m->marcadas().isEmpty()) borrarCanciones(m_m->marcadasEnOrden());
+            else if (const qint64 id = m_m->idEn(i)) borrarCanciones({id});
+            return true;
+        }
+    }
+    return Pagina::eventFilter(o, e);
 }
 void PaginaDuplicados::contarMarcados() {
     int n = 0;
     for (const auto &x : grupos()) n += m_marcados.contains(x.firma);
-    m_masivo->setEnabled(n && !m_c->analizando());
+    m_masivo->setEnabled(n);
     m_masivo->setText(n ? QString("Borrar lo sobrante (%1)…").arg(n) : "Borrar lo sobrante…");
 }
 void PaginaDuplicados::mostrar() {
@@ -276,13 +376,19 @@ void PaginaDuplicados::mostrar() {
         m_llenando = false;
         const Copia &a = x->copias[0], &b = x->copias[k + 1];
         const bool art = x->clase == GrupoDuplicado::Artistas;
-        m_ta->setCopia(&a, &b, x->clase, art ? QString() : "Recomendada");
-        m_tb->setCopia(&b, &a, x->clase, {});
-        m_aviso->setText(art ? x->motivo + ". " + x->aviso + ". Para unir los nombres usa «Organizar» con «Corregir etiquetas»." : x->motivo + ". " + (x->aviso.isEmpty() ? QString("La recomendada contiene todo lo de la otra") : x->aviso) + ".");
+        // Si se borraron canciones sueltas, la recomendada puede ser ahora la otra.
+        const GrupoDuplicado *vigente = nullptr;
+        for (const auto &y : grupos()) if (y.firma == x->firma) { vigente = &y; break; }
+        const auto esRecomendada = [&](const Copia &c) { if (art || !vigente) return false; for (qint64 id : c.ids) if (vigente->copias[0].ids.contains(id)) return true; return false; };
+        m_ta->setCopia(&a, &b, x->clase, esRecomendada(a) ? "Recomendada" : QString());
+        m_tb->setCopia(&b, &a, x->clase, esRecomendada(b) ? "Recomendada" : QString());
+        m_aviso->setText(!vigente ? QString("Con lo que borraste, esto ya no cuenta como repetido. Elige otro de la lista cuando termines.") : art ? x->motivo + ". " + x->aviso + ". Para unir los nombres usa «Organizar» con «Corregir etiquetas»." : x->motivo + ". " + (x->aviso.isEmpty() ? QString("La recomendada contiene todo lo de la otra") : x->aviso) + ".");
         rotularBotones();
+        const int y = m_t->verticalScrollBar()->value();
         m_m->poner(m_c->bib.pistas(a.ids), m_c->bib.pistas(b.ids));
+        m_t->verticalScrollBar()->setValue(y);
         m_conservar->setVisible(x->clase != GrupoDuplicado::Canciones);
-        for (auto *q : {m_borrarA, m_borrarB, m_no}) q->setEnabled(!m_c->analizando());
+        m_borrarA->setEnabled(!a.ids.isEmpty()); m_borrarB->setEnabled(!b.ids.isEmpty()); m_no->setEnabled(vigente);
     });
 }
 // Con poco ancho, los botones y la tabla usan textos cortos.
@@ -314,7 +420,7 @@ void PaginaDuplicados::borrarCopia(bool izquierda) {
     const auto solas = fuera.ids.size() - par.size();
     if (ids.isEmpty()) { m_c->avisar("Ninguna canción de esa copia está en la otra. Para borrarla completa, quita la marca de «conservar las canciones que no estén en la otra»"); return; }
     const QString nota = solas == 0 ? QString() : m_conservar->isChecked() ? QString("Se conservan %1 que no están en la otra copia.").arg(cuantas(solas)) : QString("Atención: %1 de esta copia no están en la otra y también se borrarán.").arg(cuantas(solas));
-    confirmarBorrado(this, m_c, ids, par, nota);
+    if (confirmarBorrado(this, m_c, ids, par, nota)) m_fijo = false; // resuelta la copia entera, sigue el próximo grupo
 }
 void PaginaDuplicados::borrarMarcados() {
     QVector<qint64> ids;
@@ -332,7 +438,7 @@ void PaginaDuplicados::borrarMarcados() {
     })) return;
     if (ids.isEmpty()) { m_c->avisar("No hay nada que borrar en los grupos marcados"); return; }
     // En lote, lo que solo existe en la copia sobrante siempre se conserva.
-    if (confirmarBorrado(this, m_c, ids, par, solas ? QString("Se conservan %1 que no están en la copia recomendada.").arg(cuantas(solas)) : QString())) m_marcados.clear();
+    if (confirmarBorrado(this, m_c, ids, par, solas ? QString("Se conservan %1 que no están en la copia recomendada.").arg(cuantas(solas)) : QString())) { m_marcados.clear(); m_fijo = false; }
 }
 
 // ---------------------------------------------------------------- organizar

@@ -37,9 +37,22 @@ public:
     QVariant data(const QModelIndex &i, int rol) const override;
     QVariant headerData(int s, Qt::Orientation o, int rol) const override;
     qint64 idEn(const QModelIndex &i) const { return !i.isValid() ? 0 : i.column() >= TituloB ? m_f[i.row()].second.id : m_f[i.row()].first.id; }
+    // Canciones marcadas con su casilla, en cualquiera de los dos lados
+    bool marcada(qint64 id) const { return m_sel.contains(id); }
+    void marcar(const QModelIndex &i, bool si);
+    void marcarRango(int de, int a, bool derecha, bool si);
+    void desmarcar() { if (!m_sel.isEmpty()) { m_sel.clear(); avisar(); } }
+    const QSet<qint64> &marcadas() const { return m_sel; }
+    QVector<qint64> marcadasEnOrden() const;
+    QHash<qint64, qint64> parejasDe(const QVector<qint64> &ids) const;
+    bool todas(bool derecha) const;
     qint64 pareja(const QModelIndex &i) const { return !i.isValid() ? 0 : i.column() >= TituloB ? m_f[i.row()].first.id : m_f[i.row()].second.id; }
+signals:
+    void marcasCambiadas();
 private:
+    void avisar() { if (!m_f.isEmpty()) emit dataChanged(index(0, 0), index(rowCount() - 1, Columnas - 1)); emit marcasCambiadas(); }
     QVector<QPair<Pista, Pista>> m_f;
+    QSet<qint64> m_sel;
 };
 
 class PaginaDuplicados : public Pagina {
@@ -49,6 +62,7 @@ public:
     void refrescar() override;
 protected:
     void resizeEvent(QResizeEvent *e) override;
+    bool eventFilter(QObject *o, QEvent *e) override;
 private:
     const QVector<GrupoDuplicado> &grupos() const;
     const GrupoDuplicado *actual() const;
@@ -56,6 +70,9 @@ private:
     void mostrar();
     void borrarCopia(bool izquierda);
     void borrarMarcados();
+    void borrarCanciones(const QVector<qint64> &ids);
+    void contarCanciones();
+    void mostrarGrupo(int fila);
     QHash<qint64, qint64> parejas(const Copia &fuera, const Copia &queda) const;
     void contarMarcados();
     void rotularBotones();
@@ -70,7 +87,12 @@ private:
     QTableView *m_t;
     ModeloComparacion *m_m;
     QWidget *m_cuerpo;
-    QString m_firma;
+    // Lo que se ve es una copia propia: no cambia de álbum porque la lista se actualice.
+    GrupoDuplicado m_ver;
+    bool m_hay = false;
+    bool m_fijo = false; // se borraron canciones sueltas aquí: se queda hasta que el usuario elija otro
+    QPushButton *m_bBorrarSel, *m_bNinguna;
+    int m_ancla = -1; bool m_anclaDer = false;
     QSet<QString> m_marcados;
     bool m_llenando = false;
 };

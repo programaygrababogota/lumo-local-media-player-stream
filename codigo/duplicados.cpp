@@ -203,6 +203,8 @@ static QString carpetaDeAlbum(const QString &ruta) {
 }
 static bool apartada(const QString &ruta) { return ruta.contains("/organizacion manual requerida/", Qt::CaseInsensitive); }
 
+static bool porPeso(const GrupoDuplicado &a, const GrupoDuplicado &b) { return a.sobrante != b.sobrante ? a.sobrante > b.sobrante : a.nombre < b.nombre; }
+
 Analisis analizarDuplicados(const QVector<Pista> &v, const QSet<QString> &ignorados, const OpcionesDuplicados &o, const std::atomic<bool> *parar) {
     Analisis an;
     const auto alto = [&] { return parar && *parar; };
@@ -282,7 +284,7 @@ Analisis analizarDuplicados(const QVector<Pista> &v, const QSet<QString> &ignora
                 const int a = g[k];
                 d.copias << cop[a];
                 if (!k) continue;
-                d.sobrante += cop[a].tamano;
+                for (int i : inst[l[a]].pistas) if (t[g[0]].contains(claveTitulo(i))) { d.sobrante += v[i].tamano; ++d.repetidas; }
                 completa &= t[g[0]].contains(t[a]);
                 mejor &= cop[g[0]].calidad + 8 >= cop[a].calidad;
                 ordenPlano &= inst[l[a]].n.edicion == inst[l[g[0]]].n.edicion;
@@ -340,7 +342,7 @@ Analisis analizarDuplicados(const QVector<Pista> &v, const QSet<QString> &ignora
             for (int i : g) {
                 Copia x = hacerCopia({i});
                 x.titulo = v[i].titulo; x.artista = v[i].artista; x.carpeta = QFileInfo(v[i].ruta).absolutePath(); x.edicion = v[i].album == SIN_ALBUM ? QString() : v[i].album;
-                if (!d.copias.isEmpty()) { d.sobrante += x.tamano; mismoAlbum &= nombreAlbum(v[i].album) == nombreAlbum(v[g[0]].album); }
+                if (!d.copias.isEmpty()) { ++d.repetidas; d.sobrante += x.tamano; mismoAlbum &= nombreAlbum(v[i].album) == nombreAlbum(v[g[0]].album); }
                 d.copias << x;
                 an.ids.insert(v[i].id);
             }
@@ -408,8 +410,51 @@ Analisis analizarDuplicados(const QVector<Pista> &v, const QSet<QString> &ignora
         d.aviso = "Suelen tener música distinta: revisa antes de borrar";
         an.artistas << d;
     }
-    const auto porPeso = [](const GrupoDuplicado &a, const GrupoDuplicado &b) { return a.sobrante != b.sobrante ? a.sobrante > b.sobrante : a.nombre < b.nombre; };
     std::sort(an.albumes.begin(), an.albumes.end(), porPeso);
     std::sort(an.canciones.begin(), an.canciones.end(), porPeso);
     return an;
+}
+
+// ---------------------------------------------------------------- cambios sin volver a empezar
+
+QString claveDeGrupo(const GrupoDuplicado &g) { return g.clase == GrupoDuplicado::Artistas ? g.firma : g.firma.left(g.firma.lastIndexOf('|')); }
+
+Copia resumirCopia(const Copia &c, const QVector<Pista> &pistas) {
+    Copia r = c;
+    r.ids.clear(); r.tamano = r.duracionMs = 0; r.calidad = 0; r.canciones = 0;
+    QVector<Pista> l;
+    for (const Pista &p : pistas) if (p.id) { l << p; r.ids << p.id; r.tamano += p.tamano; r.duracionMs += std::max<qint64>(0, p.duracionMs); r.calidad += calidadDe(p); }
+    r.canciones = int(l.size());
+    if (!l.isEmpty()) { r.calidad /= double(l.size()); r.formato = formatoTexto(l); if (!r.ids.contains(r.ejemplo)) r.ejemplo = l[0].id; }
+    return r;
+}
+
+void podarAnalisis(Analisis &a, const QSet<qint64> &borradas, const std::function<QVector<Pista>(const QVector<qint64> &)> &leer, const QSet<QString> &ignorados, const OpcionesDuplicados &o) {
+    QSet<qint64> tocadas; // todas las canciones de los grupos afectados
+    QSet<QString> claves;
+    const auto separar = [&](QVector<GrupoDuplicado> &g) {
+        g.erase(std::remove_if(g.begin(), g.end(), [&](const GrupoDuplicado &x) {
+            bool toca = false;
+            for (const Copia &c : x.copias) for (qint64 id : c.ids) if (borradas.contains(id)) { toca = true; break; }
+            if (toca) { for (const Copia &c : x.copias) for (qint64 id : c.ids) if (!borradas.contains(id)) tocadas.insert(id); }
+            else claves.insert(claveDeGrupo(x));
+            return toca;
+        }), g.end());
+    };
+    separar(a.albumes); separar(a.canciones); separar(a.artistas);
+    if (!tocadas.isEmpty()) {
+        QVector<Pista> v;
+        QVector<qint64> ids(tocadas.begin(), tocadas.end());
+        std::sort(ids.begin(), ids.end());
+        for (const Pista &p : leer(ids)) if (p.id) v << p;
+        const Analisis n = analizarDuplicados(v, ignorados, o);
+        for (const auto &[de, hacia] : {std::pair(&n.albumes, &a.albumes), std::pair(&n.canciones, &a.canciones), std::pair(&n.artistas, &a.artistas)})
+            for (const auto &x : *de) if (!claves.contains(claveDeGrupo(x))) *hacia << x;
+        std::sort(a.albumes.begin(), a.albumes.end(), porPeso);
+        std::sort(a.canciones.begin(), a.canciones.end(), porPeso);
+    }
+    a.ids.clear(); a.claveAlbumes.clear(); a.nombresArtistas.clear();
+    for (const auto &x : a.albumes) for (const Copia &c : x.copias) { a.claveAlbumes.insert(c.titulo + '\n' + c.artista); for (qint64 id : c.ids) a.ids.insert(id); }
+    for (const auto &x : a.canciones) for (const Copia &c : x.copias) for (qint64 id : c.ids) a.ids.insert(id);
+    for (const auto &x : a.artistas) for (const Copia &c : x.copias) a.nombresArtistas.insert(c.titulo);
 }
