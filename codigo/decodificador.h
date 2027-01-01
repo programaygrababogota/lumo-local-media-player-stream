@@ -56,6 +56,7 @@ public:
 
     static Etiquetas leerEtiquetas(const QString &ruta);
     static QByteArray leerCaratula(const QString &ruta);
+    static QString etiqueta(const QString &ruta, const QStringList &nombres); // en minúsculas; vacío si no está
     static QString textoError(int codigo);
 
 private:
@@ -63,6 +64,7 @@ private:
     void prepararConversor(AVFrame *f);
     void renovarPlazo() { m_plazo = std::chrono::steady_clock::now() + std::chrono::seconds(20); }
     static int interrumpir(void *yo);
+    void abrir();
     void liberar();
 
     QString m_ruta;

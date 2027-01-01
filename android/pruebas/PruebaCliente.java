@@ -44,6 +44,16 @@ public class PruebaCliente {
             ok(c.borradas(bo.getLong("ultimo")).getJSONArray("borradas").length() == 0, "después de la última no hay nada nuevo");
             e = falla(() -> intruso.consultar("/api/borradas?desde=0")); ok(e != null && e.codigo == 401, "sin emparejar no se ve lo borrado");
             List<Cancion> todas = c.canciones("buscar="); ok(todas.size() == est.getInt("canciones"), "catálogo completo: " + todas.size());
+            // música que ya estaba en el celular
+            JSONArray ya = new JSONArray(); for (int i = 0; i < 1500; i++) ya.put(new JSONObject().put("titulo", "Ajena número " + i).put("artista", "Nadie").put("album", "Nada").put("archivo", "x" + i + ".mp3").put("tamano", 1000 + i).put("duracion", 1234 + i).put("numero", 1));
+            Cancion pr = todas.get(3); ya.put(700, new JSONObject().put("titulo", pr.titulo).put("artista", pr.artista).put("album", pr.album).put("archivo", "copiada.flac").put("tamano", pr.tamano).put("duracion", pr.duracion).put("numero", pr.numero));
+            ok(ya.toString().length() > 65536, "la lista pasa de 64 kilobytes: " + ya.toString().length()); JSONObject co = c.coincidencias(ya); JSONArray en = co.getJSONArray("encontradas");
+            ok(en.length() == 1 && en.getJSONObject(0).getInt("archivo") == 700 && Cancion.de(en.getJSONObject(0).getJSONObject("cancion")).titulo.equals(pr.titulo) && co.getString("biblioteca").equals(est.getString("biblioteca")), "reconoce la canción copiada por cable entre 1501 archivos");
+            ok(c.coincidencias(new JSONArray()).getJSONArray("encontradas").length() == 0, "lista vacía");
+            e = falla(() -> intruso.coincidencias(new JSONArray())); ok(e != null && e.codigo == 401, "sin emparejar no se compara nada");
+            ok(new String(crudo(4747, "POST /api/coincidencias HTTP/1.1\r\nContent-Length: 900000\r\n\r\n")).contains(" 413 "), "sin emparejar no se acepta una lista grande");
+            ok(new String(crudo(4747, "POST /api/coincidencias HTTP/1.1\r\nContent-Length: 9000000\r\nAuthorization: Bearer " + c.llave() + "\r\n\r\n")).contains(" 413 "), "ni emparejado se acepta una enorme");
+            ok(!pr.calidad().isEmpty() && pr.calidad().contains("kHz"), "formato para la pantalla: " + pr.calidad());
             JSONArray ar = c.consultar("/api/artistas?cuantos=500").getJSONArray("artistas"); ok(ar.length() > 0, "artistas: " + ar.length());
             String n0 = ar.getJSONObject(0).getString("nombre"); ok(c.canciones("artista=" + Cliente.codificar(n0)).size() == ar.getJSONObject(0).getInt("cantidad"), "canciones de «" + n0 + "»");
             JSONObject al = c.consultar("/api/albumes?").getJSONArray("albumes").getJSONObject(0); ok(!c.canciones("album=" + Cliente.codificar(al.getString("nombre")) + "&artista=" + Cliente.codificar(al.getString("detalle"))).isEmpty(), "canciones del álbum " + al.getString("nombre"));

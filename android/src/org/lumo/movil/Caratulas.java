@@ -60,6 +60,12 @@ class Caratulas {
             void entregar(Bitmap r) { List<Entrega> q = pedidas.remove(id); if (q != null) for (Entrega x : q) x.lista(id, r); }
         });
     }
+    /** La imagen que trae el propio archivo, si está en el celular. */
+    private Bitmap propia(long id) {
+        Cancion c = Aplicacion.yo.base.descargada(id);
+        if (c == null) return null;
+        try { return Aplicacion.yo.getContentResolver().loadThumbnail(android.net.Uri.parse(c.uri), new android.util.Size(512, 512), null); } catch (IOException | RuntimeException e) { return null; }
+    }
     private Bitmap cargar(long id) {
         File f = new File(carpeta, id + ".jpg");
         if (f.exists()) { Bitmap b = BitmapFactory.decodeFile(f.getPath()); if (b != null) { f.setLastModified(System.currentTimeMillis()); return b; } f.delete(); }
@@ -72,7 +78,7 @@ class Caratulas {
             Bitmap b = BitmapFactory.decodeByteArray(d, 0, d.length);
             if (b != null) { File p = new File(carpeta, id + "." + Thread.currentThread().getId()); try (FileOutputStream o = new FileOutputStream(p)) { o.write(d); } p.renameTo(f); }
             return b;
-        } catch (IOException e) { return null; } // sin carátula o sin conexión: se muestra el dibujo genérico
+        } catch (IOException e) { return propia(id); } // sin carátula o sin conexión
         finally { if (c != null) c.disconnect(); }
     }
 }

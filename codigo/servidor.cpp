@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "servidor.h"
+#include "duplicados.h"
 #include "registro.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -12,6 +13,7 @@
 #include <QJsonObject>
 #include <QNetworkInterface>
 #include <QProcess>
+#include <malloc.h>
 #include <QRandomGenerator>
 #include <QStandardPaths>
 #include <QSysInfo>
@@ -161,7 +163,10 @@ private:
             if (m_s->bytesAvailable() > 256 * 1024) m_s->abort();
             return;
         }
-        m_b += m_s->read(256 * 1024);
+        if (m_cerrar) { m_s->readAll(); return; } // ya se respondió y se está cerrando
+        m_b += m_s->read(512 * 1024);
+        // Si quedó algo sin leer no habrá otro aviso de la red: se vuelve por ello.
+        if (m_s->bytesAvailable()) QMetaObject::invokeMethod(this, [this] { protegido("Servidor", [this] { leer(); }); }, Qt::QueuedConnection);
         const int fin = int(m_b.indexOf("\r\n\r\n"));
         if (fin < 0) {
             if (m_b.size() > 16384) { m_cerrar = true; fallo(431, "Encabezado demasiado largo"); }
@@ -178,7 +183,9 @@ private:
         }
         bool ok = true;
         const qint64 largo = p.cab.contains("content-length") ? p.cab["content-length"].toLongLong(&ok) : 0;
-        if (!ok || largo < 0 || largo > 65536 || p.cab.contains("transfer-encoding")) { m_cerrar = true; fallo(413, "Contenido no admitido"); return; }
+        // Solo un celular emparejado puede enviar algo grande: la lista de la música que ya tiene.
+        const qint64 tope = largo > 65536 && l0[1] == "/api/coincidencias" && dispositivo(p) ? 4 * 1024 * 1024 : 65536;
+        if (!ok || largo < 0 || largo > tope || p.cab.contains("transfer-encoding")) { m_cerrar = true; fallo(413, "Contenido no admitido"); return; }
         if (m_b.size() < fin + 4 + largo) return;
         p.cuerpo = m_b.mid(fin + 4, largo);
         m_b.remove(0, fin + 4 + largo);
@@ -197,14 +204,18 @@ private:
         catch (const std::exception &e) { Registro::error("Servidor", QString::fromUtf8(p.camino) + ": " + QString::fromUtf8(e.what())); fallo(500, "Error interno del servidor"); }
     }
 
+    qint64 dispositivo(const Peticion &p) const {
+        const QByteArray au = p.cab.value("authorization");
+        return au.startsWith("Bearer ") && au.size() > 20 ? m_srv->m_bib->dispositivoPorHuella(QCryptographicHash::hash(au.mid(7), QCryptographicHash::Sha256)) : 0;
+    }
     static QString valor(const Peticion &p, const char *k) { return p.q.queryItemValue(k, QUrl::FullyDecoded); }
 
     void atender(const Peticion &p) {
         if (p.camino == "/api/emparejar") { if (p.metodo != "POST") return fallo(405, "Método no permitido"); return emparejar(p); }
         if (p.camino == "/" || p.camino == "/lumo-movil.apk") return portada(p);
-        const QByteArray au = p.cab.value("authorization");
-        const qint64 disp = au.startsWith("Bearer ") && au.size() > 20 ? m_srv->m_bib->dispositivoPorHuella(QCryptographicHash::hash(au.mid(7), QCryptographicHash::Sha256)) : 0;
+        const qint64 disp = dispositivo(p);
         if (!disp) return fallo(401, "Este dispositivo no está emparejado");
+        if (p.camino == "/api/coincidencias") { if (p.metodo != "POST") return fallo(405, "Método no permitido"); return coincidencias(p); }
         if (p.metodo != "GET" && p.metodo != "HEAD") return fallo(405, "Método no permitido");
         Biblioteca &b = *m_srv->m_bib;
         const int desde = std::max(0, valor(p, "desde").toInt());
@@ -233,8 +244,7 @@ private:
             for (const auto &x : v) {
                 QJsonObject o{{"n", x.n}, {"id", x.id}, {"titulo", x.titulo}, {"artista", x.artista}};
                 if (const Pista t = x.reemplazo ? b.pista(x.reemplazo) : Pista{}; t.id) {
-                    const auto d = Convertidor::destinoPara(t, false);
-                    o["reemplazo"] = QJsonObject{{"id", t.id}, {"titulo", t.titulo}, {"artista", t.artista}, {"albumArtista", t.albumArtista}, {"album", t.album}, {"numero", t.numero}, {"disco", t.disco}, {"duracion", t.duracionMs}, {"tamano", t.tamano}, {"formato", t.formato}, {"extension", d.extension}, {"convertida", d.convertir}};
+                    o["reemplazo"] = ficha(t);
                 }
                 a.append(o);
                 ultimo = x.n;
@@ -252,9 +262,7 @@ private:
             else ids = b.ids(valor(p, "buscar"), Biblioteca::PorArtista);
             QJsonArray a;
             for (const Pista &t : b.pistas(ids.mid(desde, cuantos))) {
-                const auto d = Convertidor::destinoPara(t, false);
-                a.append(QJsonObject{{"id", t.id}, {"titulo", t.titulo}, {"artista", t.artista}, {"albumArtista", t.albumArtista}, {"album", t.album}, {"numero", t.numero}, {"disco", t.disco},
-                    {"duracion", t.duracionMs}, {"tamano", t.tamano}, {"formato", t.formato}, {"extension", d.extension}, {"convertida", d.convertir}});
+                a.append(ficha(t));
             }
             return json({{"canciones", a}, {"total", ids.size()}});
         }
@@ -307,6 +315,28 @@ private:
         QJsonArray a;
         for (const auto &d : direccionesLocales()) a.append(QJsonObject{{"direccion", d.direccion}, {"remota", d.remota}});
         return a;
+    }
+
+    static QJsonObject ficha(const Pista &t) {
+        const auto d = Convertidor::destinoPara(t, false);
+        return {{"id", t.id}, {"titulo", t.titulo}, {"artista", t.artista}, {"albumArtista", t.albumArtista}, {"album", t.album}, {"numero", t.numero}, {"disco", t.disco}, {"duracion", t.duracionMs}, {"tamano", t.tamano},
+            {"formato", t.formato}, {"frecuencia", t.frecuencia}, {"bits", t.bits}, {"tasa", t.tasa}, {"canales", t.canales}, {"extension", d.extension}, {"convertida", d.convertir}};
+    }
+    // El celular describe la música que ya tiene y se le responde a qué canción corresponde cada archivo.
+    void coincidencias(const Peticion &p) {
+        Biblioteca &b = *m_srv->m_bib;
+        const QJsonArray a = QJsonDocument::fromJson(p.cuerpo).object()["archivos"].toArray();
+        QVector<ArchivoCelular> l;
+        for (const auto &v : a) { const auto o = v.toObject(); l.append({o["titulo"].toString(), o["artista"].toString(), o["album"].toString(), o["archivo"].toString(), o["tamano"].toInteger(), o["duracion"].toInteger(), o["numero"].toInt()}); }
+        const auto ids = l.isEmpty() ? QVector<qint64>() : reconocer(b.todas(), l);
+        QVector<qint64> hay;
+        for (qint64 id : ids) if (id) hay << id;
+        QHash<qint64, Pista> h;
+        for (const Pista &t : b.pistas(hay)) h.insert(t.id, t);
+        QJsonArray r;
+        for (int i = 0; i < ids.size(); ++i) if (ids[i] && h.contains(ids[i])) r.append(QJsonObject{{"archivo", i}, {"cancion", ficha(h[ids[i]])}});
+        malloc_trim(0);
+        json({{"biblioteca", b.identidad()}, {"encontradas", r}});
     }
 
     void emparejar(const Peticion &p) {

@@ -44,9 +44,9 @@ QString duracionTexto(qint64 ms) {
 QString artistaCompleto(const Pista &p) { return p.colaboradores.isEmpty() ? p.artista : p.artista + " con " + QString(p.colaboradores).replace("; ", ", "); }
 
 const QStringList &extensionesAudio() {
-    static const QStringList e{"mp3", "mp2", "mp1", "mpa", "flac", "ogg", "oga", "opus", "spx", "m4a", "m4b", "m4r", "aac", "adts", "alac", "wav", "wave", "w64", "rf64", "bwf",
-        "aif", "aiff", "aifc", "wma", "asf", "ape", "wv", "tta", "tak", "mpc", "mp+", "mpp", "ofr", "shn", "dsf", "dff", "ac3", "eac3", "ec3", "dts", "dtshd", "thd", "truehd", "mlp",
-        "mka", "webm", "weba", "caf", "au", "snd", "amr", "awb", "3ga", "ra", "rm", "voc", "gsm", "qcp", "oma", "aa3", "at3", "at9", "xwma", "vqf", "vox", "adx", "hca", "brstm", "bcstm", "bfstm",
+    static const QStringList e{"mp3", "mp2", "mp1", "mpa", "mpga", "flac", "ogg", "oga", "opus", "spx", "m4a", "m4b", "m4r", "f4a", "f4b", "aac", "adts", "alac", "wav", "wave", "w64", "rf64", "bwf",
+        "aif", "aiff", "aifc", "aiffc", "wma", "asf", "ape", "wv", "tta", "tak", "mpc", "mp+", "mpp", "ofr", "shn", "dsf", "dff", "ac3", "eac3", "ec3", "dts", "dtshd", "thd", "truehd", "mlp",
+        "mka", "webm", "weba", "caf", "au", "snd", "amr", "awb", "3ga", "ra", "rax", "rm", "voc", "gsm", "qcp", "oma", "aa3", "at3", "at9", "xwma", "vqf", "vox", "adx", "hca", "brstm", "bcstm", "bfstm",
         "mod", "xm", "it", "s3m", "stm", "mptm", "mtm", "669", "nsf", "spc", "gbs", "vgm", "vgz", "mp4", "m4v", "mkv", "mov", "avi", "flv", "wmv", "mpg", "mpeg", "ts", "3gp", "ogv"};
     return e;
 }
@@ -119,6 +119,8 @@ Biblioteca::Biblioteca(const QString &archivo) : m_conexion("lumo-" + QUuid::cre
     ejecutar("CREATE TABLE IF NOT EXISTS dispositivos(id INTEGER PRIMARY KEY AUTOINCREMENT, nombre TEXT, huella BLOB UNIQUE, ultimo TEXT)");
     ejecutar("CREATE TABLE IF NOT EXISTS borradas(n INTEGER PRIMARY KEY AUTOINCREMENT, pista INTEGER NOT NULL, titulo TEXT, artista TEXT, ruta TEXT, fecha TEXT, reemplazo INTEGER DEFAULT 0, hecho INTEGER DEFAULT 0)");
     ejecutar("CREATE TABLE IF NOT EXISTS datos(clave TEXT PRIMARY KEY, valor TEXT)");
+    ejecutar("CREATE TABLE IF NOT EXISTS escuchas(n INTEGER PRIMARY KEY AUTOINCREMENT, pista INTEGER NOT NULL, titulo TEXT, artista TEXT, fecha INTEGER NOT NULL)");
+    ejecutar("CREATE INDEX IF NOT EXISTS i_escuchas ON escuchas(pista, fecha)");
     ejecutar("CREATE TABLE IF NOT EXISTS duplicados_ignorados(firma TEXT PRIMARY KEY)");
 }
 
@@ -253,8 +255,15 @@ QVector<Grupo> Biblioteca::artistas(const QString &b) const {
     QVector<Grupo> r;
     while (q.next()) {
         const int a = q.value(2).toInt(), c = q.value(1).toInt();
-        r.append({q.value(0).toString(), QString("%1 %2 · %3 %4").arg(a).arg(a == 1 ? "álbum" : "álbumes").arg(c).arg(c == 1 ? "canción" : "canciones"), c, q.value(3).toLongLong(), 0});
+        r.append({q.value(0).toString(), QString("%1 %2 · %3 %4").arg(a).arg(a == 1 ? "álbum" : "álbumes").arg(c).arg(c == 1 ? "canción" : "canciones"), c, q.value(3).toLongLong(), 0, {}});
     }
+    // Una canción de cada álbum, hasta cuatro, empezando por los más recientes.
+    QHash<QString, int> donde;
+    for (int i = 0; i < r.size(); ++i) donde.insert(r[i].nombre, i);
+    QSqlQuery x(m_db);
+    x.setForwardOnly(true);
+    correr(x, "SELECT albumartista, min(id) FROM pistas WHERE suelta=0 GROUP BY albumartista, album ORDER BY max(anio) DESC");
+    while (x.next()) if (const auto i = donde.constFind(x.value(0).toString()); i != donde.constEnd() && r[*i].otros.size() < 4) r[*i].otros << x.value(1).toLongLong();
     return r;
 }
 QVector<Grupo> Biblioteca::generos(const QString &b) const {
@@ -266,7 +275,7 @@ QVector<Grupo> Biblioteca::generos(const QString &b) const {
     while (q.next()) {
         if (!normalizar(q.value(0).toString()).contains(n)) continue;
         const int c = q.value(1).toInt();
-        r.append({q.value(0).toString(), QString("%1 %2").arg(c).arg(c == 1 ? "canción" : "canciones"), c, q.value(2).toLongLong(), 0});
+        r.append({q.value(0).toString(), QString("%1 %2").arg(c).arg(c == 1 ? "canción" : "canciones"), c, q.value(2).toLongLong(), 0, {}});
     }
     return r;
 }
@@ -278,15 +287,44 @@ QVector<Grupo> Biblioteca::albumes(const QString &b, const QString &artista) con
     q.setForwardOnly(true);
     correr(q, "SELECT album, albumartista, count(*), min(id), max(anio) FROM pistas WHERE suelta=0" + f + " GROUP BY album, albumartista ORDER BY " + (artista.isNull() ? "nartista, max(anio), nalbum" : "max(anio), nalbum"), v);
     QVector<Grupo> r;
-    while (q.next()) r.append({q.value(0).toString(), q.value(1).toString(), q.value(2).toInt(), q.value(3).toLongLong(), q.value(4).toLongLong()});
+    while (q.next()) r.append({q.value(0).toString(), q.value(1).toString(), q.value(2).toInt(), q.value(3).toLongLong(), q.value(4).toLongLong(), {}});
     return r;
 }
+
+// ---------------------------------------------------------------- escuchas
+
+void Biblioteca::anotarEscucha(const Pista &p) {
+    if (!p.id) return;
+    QSqlQuery q(m_db);
+    correr(q, "INSERT INTO escuchas(pista,titulo,artista,fecha) VALUES(?,?,?,?)", {p.id, normalizar(p.titulo), normalizar(p.albumArtista), QDateTime::currentSecsSinceEpoch()});
+}
+static qint64 desdeHace(int dias) { return dias > 0 ? QDateTime::currentSecsSinceEpoch() - qint64(dias) * 86400 : 0; }
+// Si una canción se reemplazó por otra copia (otro formato, otra carpeta), sus escuchas pasan a la que quedó.
+static const char *VIVAS = "WITH v AS (SELECT COALESCE((SELECT p.id FROM pistas p WHERE p.id=e.pista AND p.suelta=0), (SELECT p.id FROM pistas p WHERE p.suelta=0 AND p.ntitulo=e.titulo AND p.nartista=e.artista LIMIT 1)) AS id, count(*) AS n, max(e.fecha) AS f FROM escuchas e WHERE e.fecha>=? GROUP BY e.pista, e.titulo, e.artista) ";
+QVector<Grupo> Biblioteca::masEscuchadas(int dias, int tope) const {
+    QSqlQuery q(m_db);
+    q.setForwardOnly(true);
+    correr(q, QString(VIVAS) + "SELECT p.titulo, p.artista, p.album, sum(v.n) AS t, p.id FROM v JOIN pistas p ON p.id=v.id GROUP BY p.id ORDER BY t DESC, max(v.f) DESC LIMIT ?", {desdeHace(dias), tope});
+    QVector<Grupo> r;
+    while (q.next()) r.append({q.value(0).toString(), q.value(1).toString() + " · " + q.value(2).toString(), q.value(3).toInt(), q.value(4).toLongLong(), q.value(4).toLongLong(), {}});
+    return r;
+}
+QVector<Grupo> Biblioteca::artistasMasEscuchados(int dias, int tope) const {
+    QSqlQuery q(m_db);
+    q.setForwardOnly(true);
+    correr(q, QString(VIVAS) + "SELECT p.albumartista, sum(v.n) AS t, count(DISTINCT p.id), min(p.id) FROM v JOIN pistas p ON p.id=v.id GROUP BY p.albumartista ORDER BY t DESC, max(v.f) DESC LIMIT ?", {desdeHace(dias), tope});
+    QVector<Grupo> r;
+    while (q.next()) { const int c = q.value(2).toInt(); r.append({q.value(0).toString(), QString("%L1 %2").arg(c).arg(c == 1 ? "canción distinta" : "canciones distintas"), q.value(1).toInt(), q.value(3).toLongLong(), 0, {}}); }
+    for (auto &g : r) for (const auto &a : albumes({}, g.nombre)) if (g.otros.size() < 4) g.otros << a.ejemplo;
+    return r;
+}
+void Biblioteca::olvidarEscuchas() { ejecutar("DELETE FROM escuchas"); }
 
 QVector<Grupo> Biblioteca::listas() const {
     QSqlQuery q(m_db);
     correr(q, "SELECT l.nombre, count(p.pista), l.id FROM listas l LEFT JOIN lista_pistas p ON p.lista=l.id GROUP BY l.id ORDER BY l.nombre COLLATE NOCASE");
     QVector<Grupo> r;
-    while (q.next()) { const int c = q.value(1).toInt(); r.append({q.value(0).toString(), QString("%1 %2").arg(c).arg(c == 1 ? "canción" : "canciones"), c, 0, q.value(2).toLongLong()}); }
+    while (q.next()) { const int c = q.value(1).toInt(); r.append({q.value(0).toString(), QString("%1 %2").arg(c).arg(c == 1 ? "canción" : "canciones"), c, 0, q.value(2).toLongLong(), {}}); }
     return r;
 }
 qint64 Biblioteca::crearLista(const QString &n) { QSqlQuery q(m_db); correr(q, "INSERT INTO listas(nombre) VALUES(?)", {n}); return q.lastInsertId().toLongLong(); }
@@ -549,8 +587,32 @@ void Explorador::explorar() {
 
 // ---------------------------------------------------------------- carátulas
 
+static QByteArray leerImagen(const QString &ruta) {
+    QFile f(ruta);
+    if (f.size() > 40 * 1024 * 1024 || !f.open(QIODevice::ReadOnly) || !QImageReader(&f).canRead()) return {};
+    f.seek(0);
+    return f.readAll();
+}
+QString Caratulas::carpetaMiniaturas() { const QString d = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) + "/lumo/caratulas"; QDir().mkpath(d); return d; }
+QString Caratulas::propia(const Pista &p) {
+    const QString d = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/lumo/caratulas";
+    QDir().mkpath(d);
+    // Sin la carpeta: la imagen sigue al álbum aunque se organice la música.
+    return d + '/' + QCryptographicHash::hash((p.album == "Álbum desconocido" ? p.ruta : p.album + '\n' + p.albumArtista).toUtf8(), QCryptographicHash::Sha1).toHex();
+}
+QString Caratulas::clave(const Pista &p) {
+    const QString c = p.album == "Álbum desconocido" ? p.ruta : p.album + '\n' + p.albumArtista + '\n' + QFileInfo(p.ruta).absolutePath();
+    return carpetaMiniaturas() + '/' + QCryptographicHash::hash(c.toUtf8(), QCryptographicHash::Sha1).toHex();
+}
+void Caratulas::olvidar(const QVector<Pista> &album) {
+    QSet<QString> v;
+    for (const auto &p : album) v << clave(p);
+    for (const QString &b : v) { QFile::remove(b + ".jpg"); QFile::remove(b + ".nada"); }
+}
 QByteArray Caratulas::original(const Pista &p) {
-    QByteArray b;
+    const QString mia = propia(p);
+    QByteArray b = leerImagen(mia + ".elegida");
+    if (!b.isEmpty()) return b;
     try { b = Decodificador::leerCaratula(p.ruta); } catch (const std::exception &) { /* sin imagen incrustada */ }
     if (!b.isEmpty()) return b;
     const QDir d = QFileInfo(p.ruta).absoluteDir();
@@ -563,15 +625,11 @@ QByteArray Caratulas::original(const Pista &p) {
             if (r.canRead()) { f.seek(0); return f.readAll(); }
         }
     }
-    return {};
+    return leerImagen(mia + ".descargada");
 }
 
 QString Caratulas::miniatura(const Pista &p) {
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) + "/lumo/caratulas";
-    QDir().mkpath(dir);
-    const bool sinAlbum = p.album == "Álbum desconocido";
-    const QString clave = sinAlbum ? p.ruta : p.album + '\n' + p.albumArtista + '\n' + QFileInfo(p.ruta).absolutePath();
-    const QString base = dir + '/' + QCryptographicHash::hash(clave.toUtf8(), QCryptographicHash::Sha1).toHex();
+    const QString base = clave(p);
     if (QFile::exists(base + ".jpg")) return base + ".jpg";
     const QFileInfo nada(base + ".nada");
     if (nada.exists() && nada.lastModified().daysTo(QDateTime::currentDateTime()) < 7) return {};

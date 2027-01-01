@@ -49,5 +49,12 @@ QString claveDeGrupo(const GrupoDuplicado &g);
 Copia resumirCopia(const Copia &c, const QVector<Pista> &pistas);
 Analisis analizarDuplicados(const QVector<Pista> &pistas, const QSet<QString> &ignorados, const OpcionesDuplicados &o, const std::atomic<bool> *parar = nullptr);
 
+// Un archivo de música que el celular ya tenía, copiado por cable o de cualquier otra forma.
+struct ArchivoCelular { QString titulo, artista, album, archivo; qint64 tamano = 0, duracionMs = 0; int numero = 0; };
+// Para cada archivo, la canción de la biblioteca que le corresponde (0 si no se reconoce). Una canción se asigna una sola vez.
+QVector<qint64> reconocer(const QVector<Pista> &biblioteca, const QVector<ArchivoCelular> &archivos);
+// Carpeta y nombre que la música lleva en el celular; igual que en Lumo Móvil.
+QString rutaEnCelular(const Pista &p, const QString &extension);
+
 // Empareja las canciones de dos copias: cada fila tiene una, la otra o ambas (0 si falta).
 QVector<QPair<qint64, qint64>> emparejar(const QVector<Pista> &a, const QVector<Pista> &b);

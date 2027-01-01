@@ -36,6 +36,7 @@ public class Reproductor extends Service implements AudioManager.OnAudioFocusCha
     static List<Cancion> ordenOriginal;
     static int indice = -1, repetir = NADA;
     static boolean aleatorio;
+    static long retomar; // dónde seguir cuando aún no hay nada abierto
     static int sesionSonido; // la misma para todas las canciones: así las animaciones siguen al encadenar
 
     private MediaPlayer mp, siguiente;
@@ -57,7 +58,7 @@ public class Reproductor extends Service implements AudioManager.OnAudioFocusCha
         catch (RuntimeException e) { Errores.anotar("Inicio de la reproducción", e); }
     }
     static void reproducir(Context c, List<Cancion> l, int i) {
-        cola.clear(); cola.addAll(l); ordenOriginal = null; indice = Math.max(0, Math.min(i, l.size() - 1));
+        cola.clear(); cola.addAll(l); ordenOriginal = null; indice = Math.max(0, Math.min(i, l.size() - 1)); retomar = 0;
         if (aleatorio) mezclar();
         orden(c, "sonar");
     }
@@ -100,11 +101,11 @@ public class Reproductor extends Service implements AudioManager.OnAudioFocusCha
         if (indice >= cola.size()) indice = cola.size() - 1;
         if (toco) { if (yo != null) yo.prepararSiguiente(); Aplicacion.yo.avisar(0, null); }
     }
-    static void vaciar() { cola.clear(); ordenOriginal = null; indice = -1; if (yo != null) yo.detener(); Aplicacion.yo.avisar(0, null); }
+    static void vaciar() { cola.clear(); ordenOriginal = null; indice = -1; retomar = 0; if (yo != null) yo.detener(); Aplicacion.yo.avisar(0, null); }
     static Cancion actual() { return indice >= 0 && indice < cola.size() ? cola.get(indice) : null; }
     static boolean suena() { return yo != null && yo.quiereSonar; }
     static boolean cargando() { return yo != null && yo.quiereSonar && !yo.listo; }
-    static long posicion() { try { return yo != null && yo.listo && yo.mp != null ? yo.mp.getCurrentPosition() : 0; } catch (IllegalStateException e) { return 0; } }
+    static long posicion() { try { return yo != null && yo.listo && yo.mp != null ? yo.mp.getCurrentPosition() : retomar; } catch (IllegalStateException e) { return retomar; } }
     static long duracion() { Cancion c = actual(); return c == null ? 0 : c.duracion; }
 
     // ------------------------------------------------------------ ciclo del servicio
@@ -142,13 +143,17 @@ public class Reproductor extends Service implements AudioManager.OnAudioFocusCha
             case "siguiente": mover(1, false); break;
             case "anterior": anterior(); break;
             case "detener": detener(); break;
+            case "cerrar": recordarYDetener(); break;
             default: if (mp == null) detener();
         }
         return START_NOT_STICKY;
     }
-    @Override public void onTaskRemoved(Intent i) { if (!quiereSonar) detener(); }
+    @Override public void onTaskRemoved(Intent i) { if (!quiereSonar) recordarYDetener(); }
+    private void recordarYDetener() { long p = posicion(); detener(); retomar = p; Aplicacion.yo.guardarCola(); }
     @Override public void onDestroy() {
-        soltar();
+        if (listo) retomar = posicion();
+        Aplicacion.yo.principal.removeCallbacks(anotar);
+        soltar(); Aplicacion.yo.sonido.soltar();
         if (registrado) { unregisterReceiver(desconexion); registrado = false; }
         audio.abandonAudioFocusRequest(foco);
         if (wifi.isHeld()) wifi.release();
@@ -209,12 +214,14 @@ public class Reproductor extends Service implements AudioManager.OnAudioFocusCha
         final Cancion c = actual();
         if (c == null) { detener(); return; }
         soltar();
+        retomar = desde;
         quiereSonar = pedirFoco();
         if (!quiereSonar) { Aplicacion.yo.avisar(2, "Otra aplicación está usando el sonido"); actualizar(); return; }
         if (!registrado) { registerReceiver(desconexion, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)); registrado = true; }
         if (!wifi.isHeld()) wifi.acquire();
         final long mio = turno;
         final MediaPlayer m = mp = new MediaPlayer();
+        Aplicacion.yo.sonido.aplicar(sesionSonido);
         escuchar(m, mio);
         abrir(c, m, mio, new Runnable() { @Override public void run() {
             listo = true; fallosSeguidos = 0;
@@ -276,7 +283,7 @@ public class Reproductor extends Service implements AudioManager.OnAudioFocusCha
 
     private void fallar(Cancion c, String porque) {
         Aplicacion.yo.avisar(2, "«" + c.titulo + "»: " + porque);
-        if (++fallosSeguidos >= Math.min(5, cola.size()) || proximo(false) < 0) { quiereSonar = false; soltar(); actualizar(); return; }
+        if (++fallosSeguidos >= Math.min(5, cola.size()) || proximo(false) < 0) { quiereSonar = false; retomar = 0; soltar(); actualizar(); return; }
         indice = proximo(false);
         int f = fallosSeguidos; sonar(0); fallosSeguidos = f;
     }
@@ -284,14 +291,14 @@ public class Reproductor extends Service implements AudioManager.OnAudioFocusCha
     void mover(int d, boolean automatico) {
         int n = d > 0 ? proximo(automatico) : Math.max(0, indice - 1);
         if (n < 0) { // se acabó la cola: queda lista para empezar de nuevo
-            quiereSonar = false; soltar(); indice = cola.isEmpty() ? -1 : 0; actualizar(); stopForeground(false); return;
+            quiereSonar = false; retomar = 0; soltar(); indice = cola.isEmpty() ? -1 : 0; actualizar(); stopForeground(false); return;
         }
         indice = n; fallosSeguidos = 0; sonar(0);
     }
     void anterior() { if (posicion() > 3000) saltar(0); else mover(-1, false); }
     void irA(int i) { if (i >= 0 && i < cola.size()) { indice = i; fallosSeguidos = 0; sonar(0); } }
     void saltar(long p) {
-        if (mp == null || !listo) return;
+        if (mp == null || !listo) { retomar = Math.max(0, p); actualizar(); return; }
         try { mp.seekTo(Math.max(0, p), MediaPlayer.SEEK_CLOSEST); ultima = p; } catch (IllegalStateException e) { Errores.anotar("Salto", e); }
         actualizar();
     }
@@ -303,7 +310,7 @@ public class Reproductor extends Service implements AudioManager.OnAudioFocusCha
         stopForeground(false); // permite descartar la notificación mientras está en pausa
     }
     void reanudar() {
-        if (mp == null || !listo) { sonar(0); return; }
+        if (mp == null || !listo) { sonar(retomar); return; }
         if (!pedirFoco()) return;
         quiereSonar = true; perdioFoco = false;
         try { startForeground(1, notificacion(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK); } catch (RuntimeException e) { Errores.anotar("Servicio de reproducción", e); }
@@ -311,7 +318,8 @@ public class Reproductor extends Service implements AudioManager.OnAudioFocusCha
         try { mp.start(); } catch (IllegalStateException e) { Errores.anotar("Reanudar", e); sonar(ultima); return; }
         actualizar();
     }
-    void detener() { quiereSonar = false; soltar(); stopForeground(true); stopSelf(); Aplicacion.yo.avisar(0, null); }
+    /** Para del todo: la canción vuelve al principio y la cola se conserva. */
+    void detener() { quiereSonar = false; retomar = 0; soltar(); Aplicacion.yo.sonido.soltar(); stopForeground(true); stopSelf(); Aplicacion.yo.avisar(0, null); }
 
     private boolean pedirFoco() { return audio.requestAudioFocus(foco) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED; }
     @Override public void onAudioFocusChange(int c) {
@@ -339,7 +347,11 @@ public class Reproductor extends Service implements AudioManager.OnAudioFocusCha
         }
         notificar();
         Aplicacion.yo.avisar(0, null);
+        Aplicacion.yo.guardarCola();
+        Aplicacion.yo.principal.removeCallbacks(anotar); if (quiereSonar) Aplicacion.yo.principal.postDelayed(anotar, 15000);
     }
+    /** La posición se guarda de vez en cuando, por si el sistema cierra la aplicación. */
+    private final Runnable anotar = new Runnable() { @Override public void run() { Aplicacion.yo.ajustes.edit().putLong("colaPosicion", posicion()).apply(); if (quiereSonar) Aplicacion.yo.principal.postDelayed(this, 15000); } };
     private void metadatos(Cancion c, Bitmap b) {
         MediaMetadata.Builder m = new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, c.titulo).putString(MediaMetadata.METADATA_KEY_ARTIST, c.artista).putString(MediaMetadata.METADATA_KEY_ALBUM, c.album).putLong(MediaMetadata.METADATA_KEY_DURATION, c.duracion);
         if (b != null) m.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, b);
@@ -350,7 +362,7 @@ public class Reproductor extends Service implements AudioManager.OnAudioFocusCha
     private Notification notificacion() {
         Cancion c = actual();
         Notification.Builder b = new Notification.Builder(this, "musica").setSmallIcon(R.drawable.aviso).setContentTitle(c == null ? "Lumo Móvil" : c.titulo).setContentText(c == null ? "" : c.artista).setOngoing(quiereSonar).setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, Principal.class), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).setDeleteIntent(accion("detener", 14))
+            .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, Principal.class), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).setDeleteIntent(accion("cerrar", 14))
             .addAction(new Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_media_previous), "Anterior", accion("anterior", 11)).build())
             .addAction(new Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, quiereSonar ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play), quiereSonar ? "Pausar" : "Reproducir", accion("alternar", 12)).build())
             .addAction(new Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_media_next), "Siguiente", accion("siguiente", 13)).build())

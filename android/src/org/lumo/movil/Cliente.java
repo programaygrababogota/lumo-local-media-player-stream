@@ -258,6 +258,13 @@ public class Cliente {
         catch (ErrorRed e) { if (e.codigo == 404) return null; throw e; }
     }
 
+    /** Pregunta a qué canciones corresponde la música que ya está en el celular. Nulo: Lumo del computador es anterior a la versión 1.4. */
+    public JSONObject coincidencias(JSONArray archivos) throws ErrorRed {
+        try { return pedir("POST", base(conectar().host, puerto) + "/api/coincidencias", llave(), new JSONObject().put("archivos", archivos), 120000); }
+        catch (JSONException e) { throw new ErrorRed("No se pudo preparar la lista de música", -1); }
+        catch (ErrorRed e) { if (e.codigo == 404 || e.codigo == 405 || e.codigo == 413) return null; throw e; }
+    }
+
     // ------------------------------------------------------------ catálogo
 
     public static String codificar(String s) {

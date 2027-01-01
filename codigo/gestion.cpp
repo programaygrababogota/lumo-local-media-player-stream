@@ -6,6 +6,7 @@
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDir>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -13,9 +14,12 @@
 #include <QKeyEvent>
 #include <QMenu>
 #include <QPainter>
+#include <QPointer>
 #include <QRadioButton>
 #include <QScrollBar>
 #include <QSplitter>
+#include <QStorageInfo>
+#include <QThreadPool>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -67,6 +71,72 @@ bool confirmarBorrado(QWidget *padre, Controlador *c, const QVector<qint64> &ped
     p.ids = ids; p.definitivo = de->isChecked();
     for (auto i = reemplazos.begin(); i != reemplazos.end(); ++i) if (vistos.contains(i.key()) && i.value() && !vistos.contains(i.value())) p.reemplazos.insert(i.key(), i.value());
     return c->borrar(p);
+}
+
+// ---------------------------------------------------------------- copiar por cable
+
+void copiarPorCable(QWidget *padre, Controlador *c, const QVector<qint64> &pedidas) {
+    if (c->ocupado()) { c->avisar(c->copiador.isRunning() ? "Ya se están copiando canciones al celular: mira el avance en «Mi celular»" : "Espera a que termine la tarea en curso"); return; }
+    QVector<qint64> ids;
+    QSet<qint64> vistos;
+    for (qint64 id : pedidas) if (id && !vistos.contains(id)) { vistos.insert(id); ids << id; }
+    qint64 bytes = 0;
+    if (ids.isEmpty() || !protegido("Copiar al celular", [&] { for (const Pista &p : c->bib.pistas(ids)) bytes += p.tamano; })) return;
+    QDialog d(padre->window());
+    d.setWindowTitle("Copiar al celular por cable");
+    d.setMinimumWidth(520);
+    auto *l = new QVBoxLayout(&d); l->setSpacing(9); l->setContentsMargins(16, 14, 16, 14);
+    l->addWidget(rotulo(QString("Copiar %1").arg(cuantas(ids.size())), "titulo", &d));
+    l->addWidget(rotulo(QString("%1. Quedan en la carpeta Music/Lumo del celular, por artista y álbum. Las que ya estén allí no se vuelven a copiar.").arg(tamanoTexto(bytes)), "tenue", &d));
+    auto *f = new QHBoxLayout; auto *cb = new QComboBox(&d); cb->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon); cb->setMinimumContentsLength(26); auto *otra = boton("Buscar otra vez", &d);
+    f->addWidget(cb, 1); f->addWidget(otra); l->addLayout(f);
+    auto *e = rotulo({}, "", &d); e->setMinimumHeight(54); e->setAlignment(Qt::AlignTop | Qt::AlignLeft); l->addWidget(e);
+    auto *h = new QHBoxLayout; auto *car = boton("Elegir una carpeta…", &d), *no = boton("Cancelar", &d), *si = boton("Copiar", &d);
+    car->setToolTip("Para una tarjeta de memoria en un lector, o un celular montado como carpeta");
+    h->addWidget(car); h->addStretch(); h->addWidget(no); h->addWidget(si); l->addLayout(h);
+    si->setDefault(true); no->setAutoDefault(false); car->setAutoDefault(false); otra->setAutoDefault(false);
+    auto cel = std::make_shared<QVector<Celular>>();
+    const auto ver = [=] {
+        const int i = cb->currentIndex();
+        const bool hay = i >= 0 && i < cel->size();
+        bool puede = hay && !(*cel)[i].bloqueado;
+        if (!hay) e->setText("No aparece ningún celular. Conéctalo con el cable, desbloquéalo y, en el aviso de USB, elige «Transferir archivos».");
+        else if (!puede) e->setText("El celular está conectado, pero no deja ver sus archivos. Desbloquéalo y, en el aviso de USB, elige «Transferir archivos».");
+        else if ((*cel)[i].libre >= 0 && (*cel)[i].libre < bytes) e->setText(QString("Tiene %1 libres y se necesitan hasta %2. Se copiará lo que quepa.").arg(tamanoTexto((*cel)[i].libre), tamanoTexto(bytes)));
+        else e->setText((*cel)[i].libre >= 0 ? QString("Tiene %1 libres.").arg(tamanoTexto((*cel)[i].libre)) : QString());
+        si->setEnabled(puede);
+    };
+    const auto poner = [=](const QVector<Celular> &v) {
+        *cel = v;
+        cb->clear();
+        for (const auto &x : v) cb->addItem(x.nombre + (x.almacen.isEmpty() ? QString() : " · " + x.almacen));
+        ver();
+    };
+    QPointer<QDialog> vivo(&d);
+    const auto buscar = [=] {
+        otra->setEnabled(false); si->setEnabled(false); e->setText("Buscando celulares conectados…");
+        QThreadPool::globalInstance()->start([=] {
+            const auto v = buscarCelulares();
+            QMetaObject::invokeMethod(qApp, [=] { if (vivo) { otra->setEnabled(true); poner(v); } }, Qt::QueuedConnection);
+        });
+    };
+    QObject::connect(cb, &QComboBox::activated, &d, ver);
+    QObject::connect(otra, &QPushButton::clicked, &d, buscar);
+    QObject::connect(no, &QPushButton::clicked, &d, &QDialog::reject);
+    QObject::connect(si, &QPushButton::clicked, &d, &QDialog::accept);
+    QObject::connect(car, &QPushButton::clicked, &d, [&, poner] {
+        const QString r = QFileDialog::getExistingDirectory(&d, "Carpeta principal del celular o de la tarjeta");
+        if (r.isEmpty()) return;
+        const QStorageInfo s(r);
+        auto v = *cel;
+        v.append({Celular::Carpeta, QFileInfo(r).fileName(), "carpeta elegida", r, s.isValid() ? s.bytesAvailable() : -1, false});
+        poner(v); cb->setCurrentIndex(int(v.size()) - 1); ver();
+    });
+    buscar();
+    if (d.exec() != QDialog::Accepted) return;
+    const int i = cb->currentIndex();
+    if (i < 0 || i >= cel->size()) return;
+    if (c->copiarAlCelular((*cel)[i], ids)) c->avisar("Copiando al celular. El avance está en «Mi celular»");
 }
 
 // ---------------------------------------------------------------- tarjeta

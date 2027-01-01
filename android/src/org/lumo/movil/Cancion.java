@@ -7,8 +7,10 @@ import org.json.JSONObject;
 public class Cancion {
     public long id, duracion, tamano;
     public String titulo = "", artista = "", albumArtista = "", album = "", extension = "", uri = "";
-    public int numero, disco;
+    public int numero, disco, frecuencia, bits, canales; public long tasa; public String formato = "";
     public boolean convertida;
+    /** El archivo no lo puso Lumo Móvil: ya estaba en el celular, por ejemplo copiado por cable. */
+    public boolean externa;
 
     public static Cancion de(JSONObject o) {
         Cancion c = new Cancion();
@@ -23,15 +25,28 @@ public class Cancion {
         c.tamano = o.optLong("tamano");
         c.extension = o.optString("extension", "mp3");
         c.convertida = o.optBoolean("convertida");
-        c.uri = o.optString("uri");
+        c.uri = o.optString("uri"); c.externa = o.optBoolean("externa");
+        c.formato = o.optString("formato"); c.frecuencia = o.optInt("frecuencia"); c.bits = o.optInt("bits"); c.tasa = o.optLong("tasa"); c.canales = o.optInt("canales");
         return c;
     }
 
     public JSONObject json() {
         try {
             return new JSONObject().put("id", id).put("titulo", titulo).put("artista", artista).put("albumArtista", albumArtista).put("album", album).put("numero", numero).put("disco", disco)
-                .put("duracion", duracion).put("tamano", tamano).put("extension", extension).put("convertida", convertida).put("uri", uri);
+                .put("duracion", duracion).put("tamano", tamano).put("extension", extension).put("convertida", convertida).put("uri", uri).put("externa", externa)
+                .put("formato", formato).put("frecuencia", frecuencia).put("bits", bits).put("tasa", tasa).put("canales", canales);
         } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
+    /** «FLAC · 24 bits · 96 kHz», como en la pantalla luminosa del computador. */
+    public String calidad() {
+        if (formato.isEmpty()) return "";
+        String f = formato.equals("vorbis") ? "Ogg Vorbis" : formato.equals("opus") ? "Opus" : formato.equals("pcm") ? "Sin comprimir" : formato.equals("wavpack") ? "WavPack" : formato.startsWith("dsd") ? "DSD" : formato.toUpperCase(java.util.Locale.ROOT);
+        StringBuilder s = new StringBuilder(f);
+        if (bits > 0) s.append(" · ").append(bits).append(" bits"); else if (tasa > 0) s.append(" · ").append(Math.round(tasa / 1000.0)).append(" kb/s");
+        if (frecuencia > 0) s.append(" · ").append(frecuencia % 1000 == 0 ? String.valueOf(frecuencia / 1000) : String.valueOf(frecuencia / 1000.0).replace('.', ',')).append(" kHz");
+        if (canales > 2) s.append(" · ").append(canales == 6 ? "5.1" : canales == 8 ? "7.1" : canales + " canales");
+        return s.toString();
     }
 
     public static String tiempo(long ms) {

@@ -16,7 +16,7 @@
 static QString archivoAjustes() { return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/lumo/lumo.conf"; }
 
 Controlador::Controlador(const QString &base, QObject *p)
-    : QObject(p), bib(base), cola(&bib, nullptr), caratulas(&bib, nullptr), explorador(base), borrador(base, nullptr), ajustes(archivoAjustes(), QSettings::IniFormat), m_base(base) {
+    : QObject(p), bib(base), cola(&bib, nullptr), caratulas(&bib, nullptr), explorador(base), borrador(base, nullptr), copiador(base, nullptr), portadas(base, nullptr), ajustes(archivoAjustes(), QSettings::IniFormat), m_base(base) {
     if (ajustes.status() != QSettings::NoError) {
         // Un archivo de ajustes ilegible no debe impedir que el programa abra.
         Registro::error("Ajustes", "El archivo de ajustes estaba dañado; se usan los valores iniciales");
@@ -26,6 +26,7 @@ Controlador::Controlador(const QString &base, QObject *p)
         protegido("Cambio de canción", [&] {
             cola.setActual(f);
             m_pista = cola.pistaEn(cola.actual());
+            m_oido = 0; m_contada = false;
             emit pistaCambiada(m_pista);
             m_preparada = 0;
             preparar();
@@ -50,6 +51,7 @@ Controlador::Controlador(const QString &base, QObject *p)
         emit bibliotecaCambiada();
         cola.olvidar();
         if (n || q || m_analisis.total() == 0) analizar();
+        if (n && ajustes.value("caratulas/automatico", false).toBool()) descargarCaratulas();
         if (n || q || f) avisar(QString("Biblioteca actualizada: %1 canciones, %2 nuevas o modificadas, %3 retiradas%4").arg(t).arg(n).arg(q).arg(f ? QString(", %1 archivos dañados omitidos").arg(f) : QString()), f > 0);
     });
     protegido("Borrar canciones", [&] { bib.conciliarBorrados(); });
@@ -58,6 +60,30 @@ Controlador::Controlador(const QString &base, QObject *p)
     m_hilos.setMaxThreadCount(1);
     m_tAnalisis.setSingleShot(true); m_tAnalisis.setInterval(1500);
     connect(&m_tAnalisis, &QTimer::timeout, this, &Controlador::analizar);
+    qRegisterMetaType<ResultadoCopia>();
+    connect(&copiador, &Copiador::terminado, this, [this](const ResultadoCopia &r) {
+        copiador.wait();
+        QString t = r.copiadas ? QString("%L1 %2 a %3").arg(r.copiadas).arg(r.copiadas == 1 ? "canción copiada" : "canciones copiadas", r.celular) : QString("No se copió ninguna canción nueva");
+        if (r.estaban) t += QString(". %L1 ya %2 en el celular").arg(r.estaban).arg(r.estaban == 1 ? "estaba" : "estaban");
+        if (r.distintas) t += QString(". %L1 ya %2 con otro tamaño y no se %3").arg(r.distintas).arg(r.distintas == 1 ? "estaba" : "estaban", r.distintas == 1 ? "tocó" : "tocaron");
+        if (!r.errores.isEmpty()) t += ". " + r.errores.last();
+        else if (r.detenida) t += ". Se detuvo antes de terminar";
+        else if (r.copiadas) t += ". Abre Lumo Móvil para que las reconozca";
+        avisar(t, !r.errores.isEmpty());
+        emit copiaTerminada(r);
+        explorar();
+    });
+    qRegisterMetaType<ResultadoPortadas>(); qRegisterMetaType<Hallazgo>(); qRegisterMetaType<QVector<qint64>>();
+    connect(&portadas, &Portadas::puesta, this, &Controlador::caratulaNueva);
+    connect(&portadas, &Portadas::terminado, this, [this](const ResultadoPortadas &r) {
+        portadas.wait();
+        QString t = r.puestas ? QString("%L1 %2").arg(r.puestas).arg(r.puestas == 1 ? "carátula descargada" : "carátulas descargadas") : r.sin || r.antes ? QString("No aparecieron carátulas nuevas") : QString("Todos los álbumes revisados tienen carátula");
+        if (r.sin) t += QString(". %L1 %2 en MusicBrainz").arg(r.sin).arg(r.sin == 1 ? "álbum no apareció" : "álbumes no aparecieron");
+        if (r.antes) t += QString(". %L1 ya se %2 este mes sin resultado").arg(r.antes).arg(r.antes == 1 ? "había buscado" : "habían buscado");
+        if (!r.error.isEmpty()) t += ". " + r.error; else if (r.detenida) t += ". Se detuvo antes de terminar";
+        if (r.puestas || r.sin || r.antes || !r.error.isEmpty()) avisar(t, !r.error.isEmpty());
+        emit caratulasBuscadas(r);
+    });
     connect(&borrador, &Borrador::terminado, this, [this](const ResultadoBorrado &r) { borrador.wait(); protegido("Borrar canciones", [&] { alBorrar(r); }); });
     connect(&organizador, &Organizador::aplicado, this, [this](const QVector<QPair<QString, QString>> &m, const QString &, bool) { alMover(m); });
     connect(&organizador, &Organizador::simulado, this, [this] { explorar(); });
@@ -65,6 +91,16 @@ Controlador::Controlador(const QString &base, QObject *p)
     connect(&corrector, &Corrector::aplicado, this, [this](const QVector<QPair<QString, QString>> &m, const QString &, bool) { alMover(m); });
     connect(&corrector, &Corrector::simulado, this, [this] { explorar(); });
     connect(&corrector, &Corrector::fallo, this, [this] { explorar(); });
+    m_tOido.setInterval(1000);
+    connect(&m_tOido, &QTimer::timeout, this, [this] {
+        if (m_contada || !m_pista.id || motor.estado() != Motor::Reproduciendo) return;
+        m_oido += 1000;
+        const qint64 d = std::max(motor.infoActual().duracionMs, m_pista.duracionMs), meta = d > 0 ? std::clamp<qint64>(d / 2, 5000, 240000) : 60000;
+        if (m_oido < meta) return;
+        m_contada = true;
+        protegido("Escuchas", [&] { bib.anotarEscucha(m_pista); emit escuchaAnotada(); });
+    });
+    connect(&motor, &Motor::estadoCambiado, this, [this](int e) { if (e == Motor::Reproduciendo) { if (!m_tOido.isActive()) m_tOido.start(); } else m_tOido.stop(); }); // en silencio no gasta nada
     m_guardar.setSingleShot(true);
     m_guardar.setInterval(3000);
     connect(&m_guardar, &QTimer::timeout, this, &Controlador::guardarSesion);
@@ -78,6 +114,8 @@ Controlador::~Controlador() {
     guardarSesion();
     explorador.detener();
     borrador.detener();
+    copiador.detener(); copiador.wait();
+    portadas.detener(); portadas.wait();
     m_pararAnalisis = true;
     m_hilos.waitForDone();
     ModeloPistas::repetidas = nullptr;
@@ -313,6 +351,31 @@ void Controlador::alBorrar(const ResultadoBorrado &r) {
     if (!r.errores.isEmpty()) t += QString(". %1 sin borrar: %2").arg(r.errores.size()).arg(r.errores[0].section(": ", 1));
     avisar(t, !r.errores.isEmpty());
     emit borradoTerminado(r);
+}
+bool Controlador::descargarCaratulas() {
+    if (portadas.isRunning()) return false;
+    portadas.empezar(caratulasEnCarpeta());
+    return true;
+}
+bool Controlador::ponerCaratula(const QString &album, const QString &artista, const QByteArray &im) {
+    bool si = false;
+    protegido("Carátulas", [&] { si = Portadas::guardar(bib, album, artista, im, true, caratulasEnCarpeta()); if (si) caratulaNueva(bib.idsDeAlbum(album, artista)); });
+    if (!si) avisar("No se pudo usar esa imagen", true);
+    return si;
+}
+bool Controlador::quitarCaratula(const QString &album, const QString &artista) {
+    bool si = false;
+    protegido("Carátulas", [&] { si = Portadas::quitar(bib, album, artista); if (si) caratulaNueva(bib.idsDeAlbum(album, artista)); });
+    return si;
+}
+void Controlador::caratulaNueva(const QVector<qint64> &ids) {
+    caratulas.olvidar(ids);
+    if (m_pista.id && ids.contains(m_pista.id)) caratulas.pedir(m_pista.id);
+}
+bool Controlador::copiarAlCelular(const Celular &a, const QVector<qint64> &ids) {
+    if (ids.isEmpty() || !libre()) return false;
+    copiador.empezar(a, ids);
+    return true;
 }
 bool Controlador::organizar(const QString &c, const OpcionesOrganizar &o, bool aplicar) {
     if (!libre()) return false;

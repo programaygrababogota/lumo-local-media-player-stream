@@ -92,7 +92,7 @@ static void alTerminar(int) { const char c = 1; const ssize_t r = ::write(g_tubo
 int main(int argc, char **argv) {
     // Las tareas de consola no necesitan pantalla.
     bool consola = false;
-    for (int i = 1; i < argc; ++i) { const QByteArray a(argv[i]); consola |= a == "--diagnostico" || a == "--verificar" || a == "--servidor" || a == "--explorar" || a == "--duplicados" || a == "--version" || a == "-v" || a == "--help" || a == "-h"; }
+    for (int i = 1; i < argc; ++i) { const QByteArray a(argv[i]); consola |= a == "--diagnostico" || a == "--verificar" || a == "--servidor" || a == "--explorar" || a == "--duplicados" || a == "--celulares" || a == "--version" || a == "-v" || a == "--help" || a == "-h"; }
     std::unique_ptr<QCoreApplication> app;
     if (consola) app = std::make_unique<QCoreApplication>(argc, argv);
     else app = std::make_unique<Aplicacion>(argc, argv);
@@ -110,7 +110,7 @@ int main(int argc, char **argv) {
     QCommandLineParser cl;
     cl.setApplicationDescription("Lumo, reproductor de música");
     cl.addOptions({{"diagnostico", "Revisa el sonido, los decodificadores, la biblioteca y la red."}, {"verificar", "Lee por completo cada archivo o carpeta e informa los dañados."},
-                   {"servidor", "Comparte la música con el celular sin abrir la ventana."}, {"explorar", "Actualiza la biblioteca y termina."}, {"duplicados", "Muestra lo que parece repetido en la biblioteca. No borra nada."}, {"puerto", "Puerto del servidor.", "número", QString::number(PUERTO_PREDETERMINADO)}});
+                   {"servidor", "Comparte la música con el celular sin abrir la ventana."}, {"explorar", "Actualiza la biblioteca y termina."}, {"celulares", "Muestra los celulares conectados por cable."}, {"duplicados", "Muestra lo que parece repetido en la biblioteca. No borra nada."}, {"puerto", "Puerto del servidor.", "número", QString::number(PUERTO_PREDETERMINADO)}});
     cl.addHelpOption();
     cl.addVersionOption();
     cl.addPositionalArgument("archivos", "Archivos, carpetas o listas por reproducir.", "[archivos…]");
@@ -136,6 +136,12 @@ int main(int argc, char **argv) {
             Explorador e(base);
             QObject::connect(&e, &Explorador::terminado, app.get(), [](int t, int n, int q, int f) { decir(QString("%1 canciones; %2 nuevas o modificadas, %3 retiradas, %4 omitidas").arg(t).arg(n).arg(q).arg(f)); }, Qt::DirectConnection);
             e.start(); e.wait();
+            return 0;
+        }
+        if (cl.isSet("celulares")) {
+            const auto v = buscarCelulares();
+            for (const auto &x : v) decir(QString("%1 · %2%3").arg(x.nombre, x.almacen, x.bloqueado ? QString("(conectado, sin permiso para ver archivos)") : x.libre >= 0 ? " · " + tamanoTexto(x.libre) + " libres" : QString()));
+            if (v.isEmpty()) decir("Ningún celular conectado por cable");
             return 0;
         }
         if (cl.isSet("duplicados")) {

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(lumo VERSION 1.3.0 LANGUAGES C CXX)
+project(lumo VERSION 1.4.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_C_STANDARD 11)
@@ -25,15 +25,15 @@ pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse)
 
 add_library(lumo_nucleo STATIC
   codigo/registro.cpp codigo/decodificador.cpp codigo/motor.cpp codigo/biblioteca.cpp
-  codigo/servidor.cpp codigo/diagnostico.cpp codigo/borrado.cpp codigo/duplicados.cpp codigo/organizador.cpp codigo/corrector.cpp)
+  codigo/servidor.cpp codigo/diagnostico.cpp codigo/borrado.cpp codigo/duplicados.cpp codigo/organizador.cpp codigo/corrector.cpp codigo/cable.cpp codigo/portadas.cpp codigo/sugerencias.cpp)
 target_include_directories(lumo_nucleo PUBLIC codigo)
-target_link_libraries(lumo_nucleo PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::Sql PkgConfig::AV PkgConfig::PULSE)
+target_link_libraries(lumo_nucleo PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::Sql Qt6::DBus PkgConfig::AV PkgConfig::PULSE)
 target_compile_options(lumo_nucleo PUBLIC -Wall -Wextra)
 target_compile_definitions(lumo_nucleo PUBLIC LUMO_VERSION="${PROJECT_VERSION}")
 
 add_executable(lumo
   codigo/main.cpp codigo/piel.cpp codigo/controles.cpp codigo/visual.cpp codigo/modelos.cpp codigo/controlador.cpp
-  codigo/paginas.cpp codigo/gestion.cpp codigo/ventana.cpp codigo/mpris.cpp)
+  codigo/paginas.cpp codigo/gestion.cpp codigo/mosaico.cpp codigo/ventana.cpp codigo/mpris.cpp)
 target_link_libraries(lumo PRIVATE lumo_nucleo Qt6::Widgets Qt6::DBus)
 
 # Ganizor, el organizador de música: se incluye completo y corre como programa aparte.
@@ -60,6 +60,21 @@ endif()
 if(LUMO_PRUEBAS)
   add_executable(pruebas_nucleo pruebas/pruebas_nucleo.cpp)
   target_link_libraries(pruebas_nucleo PRIVATE lumo_nucleo)
+  target_compile_definitions(pruebas_nucleo PRIVATE LUMO_ESCRITORIO="${CMAKE_SOURCE_DIR}/datos/org.lumo.Reproductor.desktop")
+  # Imitación del servicio de KDE que habla con los celulares
+  set(MTP ${CMAKE_SOURCE_DIR}/pruebas/servicio_mtp)
+  foreach(x daemon:Servicio device:Aparato storage:Almacen)
+    string(REPLACE ":" ";" x ${x})
+    list(GET x 0 n)
+    list(GET x 1 clase)
+    string(SUBSTRING ${n} 0 1 i)
+    string(TOUPPER ${i} i)
+    string(SUBSTRING ${n} 1 -1 r)
+    qt_add_dbus_adaptor(MTP_ADAPTADORES ${MTP}/org.kde.kmtp.${n}.xml clases.h ${clase} ${n}adaptor ${i}${r}Adaptor)
+  endforeach()
+  add_executable(servicio_mtp ${MTP}/servicio.cpp ${MTP}/clases.h ${MTP_ADAPTADORES})
+  target_include_directories(servicio_mtp PRIVATE ${MTP} ${CMAKE_CURRENT_BINARY_DIR})
+  target_link_libraries(servicio_mtp PRIVATE Qt6::DBus)
 endif()
 
 include(GNUInstallDirs)

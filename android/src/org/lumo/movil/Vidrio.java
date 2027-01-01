@@ -22,7 +22,7 @@ final class Vidrio {
     private Vidrio() {}
     /** Con ahorro de batería nada se mueve por su cuenta. */
     static boolean quieto;
-    static final int PLAY = 0, PAUSA = 1, ANTERIOR = 2, SIGUIENTE = 3, ALEATORIO = 4, REPETIR = 5, REPETIR_UNA = 6, BAJAR = 7, LISTA = 8, ERROR = 9, ESPERA = 10, MENU = 11, ATRAS = 12, COLA = 13, BUSCAR = 14, DISCO = 15, CERRAR = 16, ADELANTE = 17, AMPLIAR = 18;
+    static final int PLAY = 0, PAUSA = 1, ANTERIOR = 2, SIGUIENTE = 3, ALEATORIO = 4, REPETIR = 5, REPETIR_UNA = 6, BAJAR = 7, LISTA = 8, ERROR = 9, ESPERA = 10, MENU = 11, ATRAS = 12, COLA = 13, BUSCAR = 14, DISCO = 15, CERRAR = 16, ADELANTE = 17, AMPLIAR = 18, DETENER = 19, VOLUMEN = 20, MUDO = 21, ECUALIZADOR = 22;
 
     static void icono(Canvas k, int i, RectF r, int color, Paint p) {
         k.save(); k.translate(r.left, r.top); k.scale(r.width() / 24, r.height() / 24);
@@ -46,6 +46,9 @@ final class Vidrio {
             case COLA: p.setStyle(Paint.Style.STROKE); linea(a, 4, 7, 20, 7); linea(a, 4, 12, 20, 12); linea(a, 4, 17, 12, 17); k.drawPath(a, p); break;
             case BUSCAR: p.setStyle(Paint.Style.STROKE); k.drawCircle(10.5f, 10.5f, 6, p); linea(a, 15, 15, 20, 20); k.drawPath(a, p); break;
             case DISCO: p.setStyle(Paint.Style.STROKE); k.drawCircle(12, 12, 9, p); p.setStyle(Paint.Style.FILL); k.drawCircle(12, 12, 3, p); break;
+            case DETENER: k.drawRoundRect(5.5f, 5.5f, 18.5f, 18.5f, 1.5f, 1.5f, p); break;
+            case VOLUMEN: case MUDO: poli(a, 3, 9, 7, 9, 12, 4.5f, 12, 19.5f, 7, 15, 3, 15); k.drawPath(a, p); p.setStyle(Paint.Style.STROKE); a.reset(); if (i == MUDO) { linea(a, 15.5f, 9.5f, 20.5f, 14.5f); linea(a, 20.5f, 9.5f, 15.5f, 14.5f); } else { a.moveTo(15, 9); a.quadTo(17.4f, 12, 15, 15); a.moveTo(17.6f, 6.4f); a.quadTo(22, 12, 17.6f, 17.6f); } k.drawPath(a, p); break;
+            case ECUALIZADOR: p.setStyle(Paint.Style.STROKE); linea(a, 6, 4, 6, 20); linea(a, 12, 4, 12, 20); linea(a, 18, 4, 18, 20); k.drawPath(a, p); p.setStyle(Paint.Style.FILL); k.drawCircle(6, 14, 2.6f, p); k.drawCircle(12, 8, 2.6f, p); k.drawCircle(18, 12, 2.6f, p); break;
             case CERRAR: p.setStyle(Paint.Style.STROKE); linea(a, 6, 6, 18, 18); linea(a, 18, 6, 6, 18); k.drawPath(a, p); break;
         }
         k.restore();
@@ -110,7 +113,7 @@ final class Vidrio {
     static class Marca extends View {
         private int estado = -1, por; private final Paint p = new Paint(); private final RectF r = new RectF();
         Marca(Context c) { super(c); setClickable(true); }
-        void poner(int e, int porcentaje) { if (e != estado || porcentaje != por) { estado = e; por = porcentaje; setContentDescription(e == Base.LISTA ? "Descargada" : e == Base.PENDIENTE ? "En espera" : e == Base.BAJANDO ? "Descargando" : e == Base.FALLIDA ? "Reintentar la descarga" : "Descargar"); invalidate(); } }
+        void poner(int e, int porcentaje) { if (e != estado || porcentaje != por) { estado = e; por = porcentaje; setContentDescription(e == Base.LISTA ? "Ya está en este celular" : e == Base.PENDIENTE ? "En espera" : e == Base.BAJANDO ? "Descargando" : e == Base.FALLIDA ? "Reintentar la descarga" : "Descargar"); invalidate(); } }
         @Override protected void onDraw(Canvas k) {
             float cx = getWidth() / 2f, cy = getHeight() / 2f, d = getResources().getDisplayMetrics().density, q = 10 * d;
             r.set(cx - q, cy - q, cx + q, cy + q);
@@ -171,9 +174,10 @@ final class Vidrio {
 
     /** Pantalla luminosa con dígitos de siete segmentos. */
     static class Pantalla extends View {
-        private String titulo = "", detalle = "", extra = ""; private long pos, total, desde; private boolean mueve; private final Paint p = new Paint(); private final Path ma = new Path(); private static final int[] SEG = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};
+        private String titulo = "", detalle = "", extra = "", calidad = ""; private long pos, total, desde; private boolean mueve; private final Paint p = new Paint(); private final Path ma = new Path(); private static final int[] SEG = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};
         Pantalla(Context c) { super(c); }
         void textos(String a, String b, String e) { if (!a.equals(titulo) || !b.equals(detalle) || !e.equals(extra)) { if (!a.equals(titulo)) desde = android.os.SystemClock.uptimeMillis(); titulo = a; detalle = b; extra = e; setContentDescription(a + ", " + b); invalidate(); } }
+        void calidad(String s) { if (!s.equals(calidad)) { calidad = s; invalidate(); } }
         void mover(boolean m) { if (m != mueve) { mueve = m; invalidate(); } }
         void tiempo(long a, long b) { if (a / 1000 != pos / 1000 || b != total) { pos = a; total = b; invalidate(); } }
         /** Texto centrado; si no cabe, se desliza mientras suena la música. */
@@ -193,7 +197,7 @@ final class Vidrio {
             p.setColor(t.led); p.setTypeface(android.graphics.Typeface.DEFAULT_BOLD); p.setTextSize(16 * d); centrado(k, titulo, 26 * d, w, x);
             p.setTypeface(android.graphics.Typeface.DEFAULT); p.setTextSize(13 * d); p.setColor(Tono.alfa(t.led, 190)); centrado(k, detalle, 45 * d, w, x);
             digitos(k, Cancion.tiempo(pos), x, h - 38 * d, 26 * d, t.led);
-            p.reset(); p.setAntiAlias(true); p.setTextSize(12 * d); p.setTextAlign(Paint.Align.RIGHT); p.setColor(Tono.alfa(t.led, 190)); k.drawText(Cancion.tiempo(total), w - x, h - 28 * d, p); k.drawText(extra, w - x, h - 12 * d, p);
+            p.reset(); p.setAntiAlias(true); p.setTextSize(12 * d); p.setTextAlign(Paint.Align.RIGHT); p.setColor(Tono.alfa(t.led, 190)); k.drawText(Cancion.tiempo(total), w - x, h - 28 * d, p); k.drawText(extra, w - x, h - 12 * d, p); if (!calidad.isEmpty() && w > 250 * d) { p.setTextSize(11 * d); k.drawText(corta(calidad, p, w * 0.58f), w - x, h - 43 * d, p); }
             Path v = new Path(); v.moveTo(4 * d, 4 * d); v.lineTo(w - 4 * d, 4 * d); v.quadTo(w / 2, h * 0.3f, 4 * d, h * 0.45f); v.close(); p.setColor(0x12ffffff); k.save(); k.clipPath(ma); k.drawPath(v, p); k.restore();
         }
         private void digitos(Canvas k, String s, float x, float y, float h, int c) {

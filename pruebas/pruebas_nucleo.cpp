@@ -2,17 +2,26 @@
 // Pruebas automáticas del núcleo: formatos, archivos dañados, ecualizador, 7.1, continuidad y servidor de sonido.
 #include "biblioteca.h"
 #include "borrado.h"
+#include "cable.h"
 #include "duplicados.h"
 #include "organizador.h"
+#include "portadas.h"
+#include "sugerencias.h"
 #include "corrector.h"
 #include "decodificador.h"
 #include "motor.h"
 #include "registro.h"
+#include <QBuffer>
+#include <QColor>
 #include <QCoreApplication>
 #include <QDir>
 #include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
+#include <QImage>
+#include <QMimeDatabase>
+#include <QStandardPaths>
 #include <QProcess>
 #include <QSqlQuery>
 #include <QTemporaryDir>
@@ -514,6 +523,147 @@ static void nombres() {
     err.clear(); paso([&] { co.simular("/usr", {}); }); comprobar(!err.isEmpty(), "se niega a tocar carpetas del sistema: " + err);
 }
 
+static void cable() {
+    std::printf("— Celular por cable\n");
+    { // qué se reconoce como ya copiado
+        QVector<Pista> v; qint64 id = 0;
+        for (int i = 1; i <= 4; ++i) v << ficha(++id, "Banda", "Disco", i, QString("Tema %1").arg(i), "Banda/Disco");                 // 1-4
+        v << ficha(++id, "Banda", "Grandes éxitos", 1, "Tema 1", "Banda/Exitos");                                                  // 5 otra edición, misma duración
+        v << ficha(++id, "Banda", "Disco", 1, "Tema 1 (En vivo)", "Banda/Vivo");                                                    // 6
+        v << ficha(++id, "Ana & Beto", "Dúo", 1, "Juntos", "Ana/Duo"); v << ficha(++id, "Café Tacvba", "Re", 1, "El Baile (feat. X)", "Cafe/Re"); // 7, 8
+        const auto de = [](const QString &t, const QString &a, const QString &al, const QString &f, qint64 tam, qint64 ms, int n = 0) { ArchivoCelular x; x.titulo = t; x.artista = a; x.album = al; x.archivo = f; x.tamano = tam; x.duracionMs = ms; x.numero = n; return x; };
+        const auto r = reconocer(v, {de("Tema 2", "Banda", "Disco", "02 Tema 2.flac", v[1].tamano, v[1].duracionMs, 2),   // copia exacta
+            de("TEMA 3", "banda", "disco", "t3.mp3", 5000000, v[2].duracionMs + 900, 3),                                   // convertida a otro formato
+            de("pista rara", "<unknown>", "Music", "04 Tema 4.flac", 1234, v[3].duracionMs, 0),                              // sin etiquetas, mismo nombre de archivo
+            de("Tema 1", "Banda", "Grandes éxitos", "x.mp3", 1, v[4].duracionMs, 1), de("Tema 1", "Banda", "Disco", "y.mp3", 1, v[0].duracionMs, 1),
+            de("Tema 1", "Banda", "Disco", "otra vez.mp3", 1, v[0].duracionMs, 1),                                          // repetida en el celular
+            de("El baile", "Cafe Tacvba", "RE", "z.ogg", 9, v[7].duracionMs), de("Juntos", "Ana y Beto", "", "q.ogg", 9, v[6].duracionMs + 500),
+            de("Tema 2", "Banda", "", "larga.mp3", 9, v[1].duracionMs + 60000), de("Tema 2", "Otra gente", "Otro", "w.mp3", 9, v[1].duracionMs), de("Ajena", "Nadie", "Nada", "a.mp3", 77, 1000), de("", "", "", "", 0, 0)});
+        const QVector<qint64> e{2, 3, 4, 5, 1, 0, 8, 7, 0, 0, 0, 0};
+        QStringList o; for (qint64 x : r) o << QString::number(x);
+        comprobar(r == e, "reconoce copias exactas, convertidas, sin etiquetas y con otra escritura; no confunde las demás: " + o.join(' '));
+        comprobar(!r.contains(6), "la versión en vivo no se da por copiada");
+        QVector<Pista> g; id = 0; for (int i = 0; i < 60000; ++i) g << ficha(++id, QString("Artista %1").arg(i / 100), QString("Álbum %1").arg(i / 10), i % 10 + 1, QString("Tema %1").arg(i), "g");
+        QVector<ArchivoCelular> l; for (int i = 0; i < 4000; ++i) l << de(g[i * 7].titulo, g[i * 7].artista, g[i * 7].album, "f.mp3", 1, g[i * 7].duracionMs);
+        QElapsedTimer t; t.start(); const auto q = reconocer(g, l); int bien = 0; for (int i = 0; i < 4000; ++i) bien += q[i] == g[i * 7].id;
+        comprobar(bien == 4000, QString("4000 archivos contra 60 mil canciones: %1 bien en %2 ms").arg(bien).arg(t.elapsed())); std::printf("  reconocer 4000 entre 60 mil: %lld ms\n", static_cast<long long>(t.elapsed()));
+    }
+    QTemporaryDir t; const QString db = t.filePath("b.db"), m = t.filePath("Música"), cel = t.filePath("celular"); QDir().mkpath(m); QDir().mkpath(cel + "/Music/lumo/ABBA");
+    const auto crear = [&](const QString &f, const QStringList &et, const QStringList &ex = {}) { QStringList a{"-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=4"}; for (const auto &x : et) a << "-metadata" << x; QProcess::execute("ffmpeg", a + ex + QStringList{m + "/" + f}); };
+    crear("a.flac", {"title=Uno: el \"primero\"?", "artist=Abba", "album=Disco/Uno", "track=1"}); crear("b.mp3", {"title=Dos", "artist=Abba", "album=Disco/Uno", "track=2"}); crear("c.wv", {"title=Tres", "artist=Ñandú.", "album=Otro", "track=3", "disc=2"}, {"-c:a", "wavpack"});
+    { Biblioteca b(db); b.agregarCarpeta(m); } Explorador ex(db); ex.start(); ex.wait(); Biblioteca b(db); const auto ids = b.ids({}, Biblioteca::PorArtista);
+    Copiador co(db, nullptr); ResultadoCopia r; QObject::connect(&co, &Copiador::terminado, &co, [&](const ResultadoCopia &x) { r = x; }, Qt::DirectConnection);
+    const auto arbol = [&](const QString &raiz) { QStringList l; QDirIterator i(raiz, QDir::Files, QDirIterator::Subdirectories); while (i.hasNext()) l << i.next().mid(raiz.size() + 1); l.sort(); return l; };
+    const auto probar = [&](const Celular &c, const QString &raiz, const QString &como) {
+        r = {}; co.empezar(c, ids); co.wait();
+        const auto l = arbol(raiz);
+        comprobar(r.copiadas == 3 && r.errores.isEmpty() && l == QStringList({"Music/lumo/ABBA/Disco_Uno/01 Uno_ el _primero__.flac", "Music/lumo/ABBA/Disco_Uno/02 Dos.mp3", QString::fromUtf8("Music/lumo/Ñandú/Otro/2-03 Tres.flac")}), como + ": copia, convierte lo que el celular no lee y usa las carpetas que ya existen: " + l.join(" | ") + " " + r.errores.join("; "));
+        bool igual = false; for (const Pista &p : b.pistas(ids)) if (p.titulo == "Dos") { QFile x(p.ruta), y(raiz + "/Music/lumo/ABBA/Disco_Uno/02 Dos.mp3"); igual = x.open(QIODevice::ReadOnly) && y.open(QIODevice::ReadOnly) && x.readAll() == y.readAll(); }
+        comprobar(igual, como + ": el archivo llega idéntico");
+        r = {}; co.empezar(c, ids); co.wait(); comprobar(r.copiadas == 0 && r.estaban == 3, como + ": repetir no copia nada");
+        { QFile f(raiz + "/Music/lumo/ABBA/Disco_Uno/02 Dos.mp3"); f.open(QIODevice::Append); f.write("x"); } r = {}; co.empezar(c, ids); co.wait(); comprobar(r.copiadas == 0 && r.distintas == 1, como + ": no reemplaza una versión distinta");
+    };
+    probar({Celular::Carpeta, "Prueba", "", cel, -1, false}, cel, "carpeta montada");
+    r = {}; co.empezar({Celular::Carpeta, "Prueba", "", t.filePath("no existe"), -1, false}, ids); co.wait(); comprobar(r.copiadas == 0 && !r.errores.isEmpty() && r.detenida, "celular desconectado: se detiene y lo explica: " + r.errores.value(0).section(": ", 1));
+    // Con el servicio de KDE simulado (pruebas/servicio_mtp), si está corriendo
+    const QString sim = qEnvironmentVariable("LUMO_MTP");
+    if (sim.isEmpty()) { std::printf("  (sin servicio de KDE simulado)\n"); return; }
+    QDir().mkpath(sim + "/Music/lumo/ABBA");
+    const auto cs = buscarCelulares();
+    comprobar(cs.size() == 2 && cs[0].nombre == "Galaxy de prueba" && cs[0].almacen == "Almacenamiento interno" && cs[0].libre > 0 && cs[1].bloqueado, QString("encuentra los celulares conectados: %1").arg(cs.size()));
+    if (cs.isEmpty()) return;
+    probar(cs[0], sim, "servicio de KDE");
+    { QFile f(sim + "/.fallar"); f.open(QIODevice::WriteOnly); } QFile::remove(sim + "/Music/lumo/ABBA/Disco_Uno/02 Dos.mp3");
+    r = {}; co.empezar(cs[0], ids); co.wait(); comprobar(r.copiadas == 0 && r.errores.size() == 1 && !QFile::exists(sim + "/Music/lumo/ABBA/Disco_Uno/02 Dos.mp3"), "un envío que falla no deja un archivo a medias: " + r.errores.value(0)); QFile::remove(sim + "/.fallar");
+    { QFile f(sim + "/.morir"); f.open(QIODevice::WriteOnly); } r = {}; QElapsedTimer e; e.start(); co.empezar(cs[0], ids); co.wait(); comprobar(r.copiadas == 0 && !r.errores.isEmpty() && e.elapsed() < 30000, QString("el cable se desconecta a mitad: avisa en %1 s: %2").arg(e.elapsed() / 1000).arg(r.errores.value(0)));
+}
+
+static void caratulas() {
+    std::printf("— Carátulas\n");
+    const auto h = [](const QString &t, const QString &a) { Hallazgo x; x.titulo = t; x.artista = a; x.nombres = QStringList{a}; return x; };
+    comprobar(MusicBrainz::coincide(h("Abbey Road", "The Beatles"), "Beatles", "Abbey Road (Remastered)"), "reconoce una reedición sin «The»");
+    comprobar(MusicBrainz::coincide(h("Re", "Café Tacuba"), "Cafe Tacuba", "RE") && !MusicBrainz::coincide(h("Re", "Café Tacuba"), "Tacuba", "RE"), "sin tildes sí, a medias no");
+    comprobar(!MusicBrainz::coincide(h("Greatest Hits", "Queen Latifah"), "Queen", "Greatest Hits") && !MusicBrainz::coincide(h("Primero", "Banda"), "Banda", "Primero (En vivo)") && !MusicBrainz::coincide(h("Primero", "Banda"), "Banda", "Segundo"), "no confunde artistas, versiones en vivo ni otros álbumes");
+    comprobar(MusicBrainz::sinEdicion("Abbey Road (Super Deluxe) [Disc 1]") == "Abbey Road" && MusicBrainz::sinEdicion("The Wall CD 2") == "The Wall" && MusicBrainz::sinEdicion("(What)") == "(What)" && MusicBrainz::sinEdicion("Vol. 3") == "Vol. 3", "quita la edición del nombre");
+    if (qEnvironmentVariable("LUMO_MUSICBRAINZ").isEmpty()) { std::printf("  (sin servicio simulado)\n"); return; }
+    QTemporaryDir t; const QString db = t.filePath("b.db"), m = t.filePath("Música");
+    qputenv("XDG_DATA_HOME", QFile::encodeName(t.filePath("datos"))); qputenv("XDG_CACHE_HOME", QFile::encodeName(t.filePath("cache")));
+    int hz = 300;
+    const auto crear = [&](const QString &r, const QStringList &et) { QDir().mkpath(QFileInfo(m + "/" + r).absolutePath()); QStringList a{"-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", QString("sine=frequency=%1:duration=1").arg(hz += 7)}; for (const auto &x : et) a << "-metadata" << x; QProcess::execute("ffmpeg", a << m + "/" + r); };
+    crear("uno/1.mp3", {"title=a", "artist=Banda Uno", "album=Primero"}); crear("uno/2.mp3", {"title=b", "artist=Banda Uno", "album=Primero"});
+    crear("deluxe/1.flac", {"title=a", "artist=Banda Uno", "album=Primero (Deluxe Edition)"}); crear("vivo/1.mp3", {"title=a", "artist=Banda Uno", "album=Primero (En vivo)"});
+    crear("nada/1.mp3", {"title=a", "artist=Banda Dos", "album=Inexistente"}); crear("varios/1.mp3", {"title=a", "artist=X", "album_artist=Varios artistas", "album=Greatest Hits"});
+    crear("alias/1.mp3", {"title=a", "artist=Banda Beta", "album=Alias"}); crear("mezcla/1.mp3", {"title=a", "artist=Banda Gama", "album=Mezclado"}); crear("mezcla/2.mp3", {"title=b", "artist=Banda Gama", "album=Mezclado Dos"});
+    crear("etiqueta/1.flac", {"title=a", "artist=Mal escrito", "album=Cualquiera", "MUSICBRAINZ_ALBUMID=00000009-0000-4000-8000-000000000009"}); crear("propia/1.mp3", {"title=a", "artist=Banda Uno", "album=Primero Propio"});
+    QImage mia(80, 80, QImage::Format_RGB32); mia.fill(Qt::magenta); mia.save(m + "/propia/foto.png");
+    { Biblioteca b(db); b.agregarCarpeta(m); } Explorador ex(db); ex.start(); ex.wait(); Biblioteca b(db);
+    const auto color = [&](const QString &a, const QString &ar) { const auto v = b.idsDeAlbum(a, ar); if (v.isEmpty()) return QColor(); const QImage i = Caratulas::cargar(b.pista(v[0]), 100); return i.isNull() ? QColor() : i.pixelColor(98, 50); };
+    const auto es = [](const QColor &c, int r, int g, int z) { return c.isValid() && std::abs(c.red() - r) < 14 && std::abs(c.green() - g) < 14 && std::abs(c.blue() - z) < 14; };
+    Portadas po(db, nullptr); ResultadoPortadas r; int avisos = 0;
+    QObject::connect(&po, &Portadas::terminado, &po, [&](const ResultadoPortadas &x) { r = x; }, Qt::DirectConnection); QObject::connect(&po, &Portadas::puesta, &po, [&] { ++avisos; }, Qt::DirectConnection);
+    po.empezar(true); po.wait();
+    comprobar(r.error.isEmpty() && r.puestas == 6 && avisos == 6 && r.sin == 3, QString("descarga 6 carátulas y 3 no aparecen: %1, %2 %3").arg(r.puestas).arg(r.sin).arg(r.error));
+    comprobar(es(color("Primero", "Banda Uno"), 60, 90, 220) && QFile::exists(m + "/uno/cover.png"), "álbum normal: queda en su carpeta");
+    comprobar(es(color("Primero (Deluxe Edition)", "Banda Uno"), 200, 60, 60), "la edición especial usa su propia carátula");
+    comprobar(!color("Primero (En vivo)", "Banda Uno").isValid() && !color("Inexistente", "Banda Dos").isValid() && !color("Greatest Hits", "Varios artistas").isValid(), "no pone una carátula ajena al disco en vivo ni a una recopilación con otra cantidad de canciones");
+    comprobar(es(color("Alias", "Banda Beta"), 220, 180, 40), "reconoce al artista por su otro nombre");
+    comprobar(es(color("Mezclado", "Banda Gama"), 160, 60, 200) && es(color("Mezclado Dos", "Banda Gama"), 40, 200, 200) && QDir(m + "/mezcla").entryList({"cover.*"}).isEmpty(), "dos álbumes en una carpeta: cada uno con la suya, sin dejar una imagen ahí");
+    comprobar(es(color("Cualquiera", "Mal escrito"), 90, 200, 90), "usa el número de MusicBrainz que traiga el archivo");
+    comprobar(es(color("Primero Propio", "Banda Uno"), 255, 0, 255) && !QFile::exists(m + "/propia/cover.png"), "respeta la imagen que ya estaba");
+    r = {}; QElapsedTimer e; e.start(); po.empezar(true); po.wait(); comprobar(r.puestas == 0 && r.antes == 3 && e.elapsed() < 2000, "repetir no vuelve a preguntar lo que no apareció");
+    { QFile f(m + "/uno/cover.png"); f.open(QIODevice::ReadOnly); const QByteArray antes = f.readAll(); QImage v(300, 300, QImage::Format_RGB32); v.fill(Qt::yellow); QByteArray y; QBuffer bu(&y); bu.open(QIODevice::WriteOnly); v.save(&bu, "PNG");
+      comprobar(Portadas::guardar(b, "Primero", "Banda Uno", y, true, true) && es(color("Primero", "Banda Uno"), 255, 255, 0), "la elegida a mano manda"); QFile g(m + "/uno/cover.png"); g.open(QIODevice::ReadOnly); comprobar(g.readAll() == antes, "y no reemplaza el archivo de la carpeta"); }
+    comprobar(!Portadas::guardar(b, "Primero", "Banda Uno", "esto no es una imagen", true, true) && es(color("Primero", "Banda Uno"), 255, 255, 0), "rechaza lo que no es una imagen");
+    comprobar(Portadas::quitar(b, "Primero", "Banda Uno") && !color("Primero", "Banda Uno").isValid() && !QFile::exists(m + "/uno/cover.png"), "quitar retira la elegida y la que Lumo dejó en la carpeta");
+    comprobar(!Portadas::quitar(b, "Primero Propio", "Banda Uno") && QFile::exists(m + "/propia/foto.png"), "quitar no toca imágenes ajenas");
+    { Candidatas ca(nullptr); int n = 0, gr = 0; QString er = "?"; QString clase, id; QByteArray im;
+      QObject::connect(&ca, &Candidatas::candidata, &ca, [&](const Hallazgo &, const QString &k, const QString &i, const QByteArray &x) { ++n; gr = QImage::fromData(x).width(); if (clase.isEmpty()) { clase = k; id = i; } }); QObject::connect(&ca, &Candidatas::fin, &ca, [&](const QString &x, int) { er = x; }); QObject::connect(&ca, &Candidatas::imagen, &ca, [&](const QByteArray &x) { im = x; });
+      ca.buscar("Banda Uno", "Primero"); esperar(20000, [&] { return er != "?"; }); comprobar(er.isEmpty() && n >= 3 && gr == 250, QString("muestra %1 candidatas pequeñas").arg(n));
+      er = "?"; ca.traer(clase, id); esperar(20000, [&] { return er != "?"; }); comprobar(QImage::fromData(im).width() == 1200, "la elegida llega en buena calidad");
+      e.restart(); ca.buscar("Banda Uno", "Primero"); ca.parar(); comprobar(e.elapsed() < 1500, "cerrar la ventana no espera a la red"); }
+    { const QByteArray u = qgetenv("LUMO_MUSICBRAINZ"); qputenv("LUMO_MUSICBRAINZ", "http://127.0.0.1:9/ws/2"); for (const auto &f : QDir(Caratulas::carpetaMiniaturas()).entryInfoList({"*.buscada", "*.nada"})) QFile::remove(f.filePath()); r = {}; po.empezar(true); po.wait(); qputenv("LUMO_MUSICBRAINZ", u);
+      comprobar(r.puestas == 0 && r.error.startsWith("No hay conexión"), "sin internet se detiene y lo explica: " + r.error); comprobar(QDir(Caratulas::carpetaMiniaturas()).entryList({"*.buscada"}).isEmpty(), "sin internet no da nada por buscado"); }
+    std::printf("  carátulas: listo\n");
+}
+
+static void escuchasYSugerencias() {
+    std::printf("— Más escuchados y artistas sugeridos\n");
+    QTemporaryDir t; Biblioteca b(t.filePath("b.db"));
+    const auto poner = [&](const QString &ar, const QString &al, const QString &ti, const QString &ge, int anio, const QString &col = {}) { Pista p; p.ruta = QString("/m/%1/%2/%3.mp3").arg(ar, al, ti); p.titulo = ti; p.artista = p.albumArtista = ar; p.album = al; p.genero = ge; p.anio = anio; p.colaboradores = col; p.duracionMs = 200000; b.guardar(p, 1, false); return b.pista(b.idDeRuta(p.ruta)); };
+    const Pista a = poner("Los Uno", "A", "Uno", "Salsa", 1980), a2 = poner("Los Uno", "A", "Dos", "Salsa; Son", 1980);
+    poner("Afín", "B", "x", "Salsa", 1982); poner("Afín", "B2", "y", "Salsa", 1984); poner("Lejano", "C", "x", "Metal", 2010); poner("Compadre", "D", "x", "Rock", 1990, "Los Uno"); poner("Varios artistas", "E", "x", "Salsa", 1980); poner("Moderno", "F", "x", "salsa / pop", 2020);
+    for (int i = 0; i < 30; ++i) poner(QString("Relleno %1").arg(i), "Z", "z", i % 2 ? "Pop" : "Sin género", 2000);
+    const auto s = sugerirArtistas(b, a, 12, 7); QStringList n; for (const auto &x : s) n << x.artista.nombre + "=" + x.motivo;
+    comprobar(s.size() == 3 && s[0].artista.nombre == "Compadre" && s[0].motivo == "Han grabado juntos" && s[1].artista.nombre == "Afín" && s[1].motivo == "Salsa" && s[2].artista.nombre == "Moderno", "sugiere por colaboración, género y época: " + n.join(", "));
+    comprobar(s[1].artista.otros.size() == 2 && s[1].artista.cantidad == 2, "cada sugerido trae sus álbumes");
+    Pista sola; sola.id = 999; sola.artista = sola.albumArtista = "Nadie"; comprobar(sugerirArtistas(b, sola, 12, 1).isEmpty(), "sin datos no inventa sugerencias");
+    const qint64 l = b.crearLista("Mía"); b.agregarALista(l, {a.id, b.idDeRuta("/m/Lejano/C/x.mp3")}); bool esta = false; for (const auto &x : sugerirArtistas(b, a, 12, 7)) esta |= x.artista.nombre == "Lejano" && x.motivo == "Comparten tus listas"; comprobar(esta, "tiene en cuenta las listas propias");
+    comprobar(b.masEscuchadas(0).isEmpty() && b.artistasMasEscuchados(0).isEmpty(), "al principio no hay escuchas");
+    const Pista q = b.pista(b.idDeRuta("/m/Afín/B/x.mp3"));
+    for (int i = 0; i < 3; ++i) b.anotarEscucha(a);
+    b.anotarEscucha(a2); for (int i = 0; i < 2; ++i) b.anotarEscucha(q);
+    { QSqlQuery x(b.base()); x.exec(QString("INSERT INTO escuchas(pista,titulo,artista,fecha) SELECT %1,'x','afin',strftime('%s','now')-86400*20 FROM pistas LIMIT 5").arg(q.id)); }
+    auto c = b.masEscuchadas(7), ar = b.artistasMasEscuchados(7);
+    comprobar(c.size() == 3 && c[0].nombre == "Uno" && c[0].cantidad == 3 && ar.size() == 2 && ar[0].nombre == "Los Uno" && ar[0].cantidad == 4, "clasifica la última semana por canción y por artista");
+    c = b.masEscuchadas(30); ar = b.artistasMasEscuchados(0); comprobar(c[0].ejemplo == q.id && c[0].cantidad == 7 && ar[0].nombre == "Afín" && ar[0].cantidad == 7 && ar[0].otros.size() == 2, "y otros períodos");
+    { QSqlQuery x(b.base()); x.exec(QString("DELETE FROM pistas WHERE id=%1").arg(a.id)); } comprobar(b.masEscuchadas(7).size() == 2, "lo borrado deja de aparecer");
+    const Pista z = poner("Los Uno", "A2", "Uno", "Salsa", 1981); c = b.masEscuchadas(7); comprobar(c[0].ejemplo == z.id && c[0].cantidad == 3, "si queda otra copia, conserva sus escuchas");
+    b.olvidarEscuchas(); comprobar(b.masEscuchadas(0).isEmpty(), "se puede empezar de cero");
+    { QElapsedTimer e; QSqlQuery x(b.base()); x.exec("BEGIN"); for (int i = 0; i < 40000; ++i) { Pista p; p.ruta = QString("/g/%1.mp3").arg(i); p.titulo = QString::number(i); p.artista = p.albumArtista = QString("G%1").arg(i / 20); p.album = QString("H%1").arg(i / 10); p.genero = QStringList{"Salsa", "Rock", "Pop", "Metal"}[i / 20 % 4]; p.anio = 1970 + i % 50; b.guardar(p, 1, false); } for (int i = 0; i < 20000; ++i) { Pista p = z; p.id = i % 5000 + 50; p.titulo = "q"; b.anotarEscucha(p); } x.exec("COMMIT");
+      e.start(); const int n1 = sugerirArtistas(b, z, 12, 3).size(); const auto t1 = e.restart(); const int n2 = b.masEscuchadas(0).size(); const auto t2 = e.restart(); const int n3 = b.artistasMasEscuchados(0).size(); const auto t3 = e.elapsed();
+      std::printf("  con 40 mil canciones y 20 mil escuchas: sugeridos %lld ms, canciones %lld ms, artistas %lld ms\n", static_cast<long long>(t1), static_cast<long long>(t2), static_cast<long long>(t3)); comprobar(n1 == 12 && n2 == 200 && n3 > 50 && t1 < 6000 && t2 < 3000 && t3 < 4000, QString("responde a tiempo con una biblioteca grande: %1 %2 %3").arg(t1).arg(t2).arg(t3)); }
+}
+
+static void tiposDeArchivo() {
+    std::printf("— Tipos de archivo declarados al escritorio\n");
+    QFile f(QStringLiteral(LUMO_ESCRITORIO)); comprobar(f.open(QIODevice::ReadOnly), "abre el archivo del menú de aplicaciones");
+    QStringList l; for (const QString &x : QString::fromUtf8(f.readAll()).split('\n')) if (x.startsWith("MimeType=")) l = x.mid(9).split(';', Qt::SkipEmptyParts);
+    QMimeDatabase d; QStringList faltan;
+    for (const QString &e : extensionesAudio()) for (const auto &m : d.mimeTypesForFileName("x." + e)) { if (!m.name().startsWith("audio/")) continue; for (const QString &n : QStringList{m.name()} + m.aliases()) if (!l.contains(n, Qt::CaseInsensitive) && !n.contains("encrypted")) faltan << e + "=" + n; }
+    comprobar(faltan.isEmpty(), "declara todos los tipos de audio que abre: " + faltan.join(" "));
+    for (const char *n : {"audio/vnd.rn-realaudio", "audio/x-pn-realaudio", "audio/x-speex", "audio/x-mpegurl"}) comprobar(l.contains(n), QString("declara ") + n);
+}
+
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     const QString c = argc > 1 ? argv[1] : "/tmp/formatos", cual = argc > 2 ? argv[2] : "";
@@ -522,6 +672,10 @@ int main(int argc, char **argv) {
     if (cual.isEmpty() || cual == "senal") senal();
     if (cual.isEmpty() || cual == "biblioteca") biblioteca(c);
     if (cual.isEmpty() || cual == "duplicados") duplicados();
+    if (cual.isEmpty() || cual == "cable") cable();
+    if (cual.isEmpty() || cual == "caratulas") caratulas();
+    if (cual.isEmpty() || cual == "escuchas") escuchasYSugerencias();
+    if (cual.isEmpty() || cual == "tipos") tiposDeArchivo();
     if (cual.isEmpty() || cual == "gestion") gestion(c);
     if (cual.isEmpty() || cual == "nombres") nombres();
     if (cual.isEmpty() || cual == "motor") motor(c);

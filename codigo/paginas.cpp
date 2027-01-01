@@ -177,6 +177,7 @@ void TablaPistas::menuComun(QMenu &m, Controlador *c, const QVector<qint64> &ids
         if (ok && !n.isEmpty()) protegido("Listas", [&] { agregar(c->bib.crearLista(n)); });
     });
     if (ids.size() == 1) m.addAction("Mostrar en la carpeta", padre, [c, ids] { protegido("Abrir carpeta", [&] { QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(c->bib.pista(ids[0]).ruta).absolutePath())); }); });
+    m.addAction(ids.size() == 1 ? "Copiar al celular por cable…" : QString("Copiar al celular por cable (%L1 canciones)…").arg(ids.size()), padre, [c, ids, padre] { copiarPorCable(padre, c, ids); });
     m.addSeparator();
     m.addAction(ids.size() == 1 ? "Borrar del disco…" : QString("Borrar del disco (%L1 canciones)…").arg(ids.size()), padre, [c, ids, padre] { confirmarBorrado(padre, c, ids); });
 }
@@ -214,7 +215,12 @@ PaginaVisual::PaginaVisual(Controlador *c, QWidget *p) : Pagina(c, p) {
     for (auto *x : {a, s, f}) x->setFixedSize(30, 22);
     m_n = rotulo(PanelVisual::nombre(m_v->tipo()), "", this); m_n->setAlignment(Qt::AlignCenter); m_n->setMinimumWidth(130);
     b->addWidget(a); b->addWidget(m_n); b->addWidget(s); b->addStretch(); b->addWidget(f);
-    l->addWidget(m_v, 1); l->addLayout(b);
+    auto *sg = new BotonVidrio(Icono::Artista, BotonVidrio::Pildora, "Mostrar u ocultar los artistas sugeridos", this); sg->setFixedSize(30, 22); b->insertWidget(b->count() - 1, sg);
+    m_cinta = new CintaSugeridos(c, this);
+    const bool ver = c->ajustes.value("apariencia/sugeridos", true).toBool(); sg->setAcento(ver); m_cinta->setActiva(ver);
+    connect(sg, &QAbstractButton::clicked, this, [this, sg] { const bool v = !m_c->ajustes.value("apariencia/sugeridos", true).toBool(); m_c->ajustes.setValue("apariencia/sugeridos", v); sg->setAcento(v); m_cinta->setActiva(v); });
+    connect(m_cinta, &CintaSugeridos::abrirArtista, this, &PaginaVisual::abrirArtista);
+    l->addWidget(m_v, 1); l->addWidget(m_cinta); l->addLayout(b);
     connect(a, &QAbstractButton::clicked, this, [this] { m_v->setTipo(m_v->tipo() - 1); });
     connect(s, &QAbstractButton::clicked, this, [this] { m_v->setTipo(m_v->tipo() + 1); });
     connect(f, &QAbstractButton::clicked, this, &PaginaVisual::pantallaCompleta);
@@ -252,8 +258,10 @@ bool PaginaVisual::eventFilter(QObject *o, QEvent *e) {
 // ---------------------------------------------------------------- artistas, géneros y listas
 
 PaginaGrupos::PaginaGrupos(Clase k, Controlador *c, QWidget *p) : Pagina(c, p), m_k(k) {
-    auto *l = new QHBoxLayout(this); l->setContentsMargins(4, 4, 4, 4);
-    auto *s = new QSplitter(this); s->setHandleWidth(1); s->setChildrenCollapsible(false);
+    auto *l = new QVBoxLayout(this); l->setContentsMargins(4, 4, 4, 4); l->setSpacing(2);
+    if (k == Artistas) { m_barra = new BarraVista(c, "artistas", {{Icono::Lista, "Ver en lista"}, {Icono::Bloques, "Ver en bloques, con carátulas"}}, 0, this); l->addWidget(m_barra); connect(m_barra, &BarraVista::elegida, this, [this] { refrescar(); }); connect(m_barra, &BarraVista::ladoCambiado, this, [this] { if (m_mos) m_mos->formar(); }); }
+    m_s = new QStackedWidget(this); l->addWidget(m_s, 1);
+    auto *s = new QSplitter(m_s); m_lista = s; m_s->addWidget(s); s->setHandleWidth(1); s->setChildrenCollapsible(false);
     auto *iz = new QWidget(s); auto *v = new QVBoxLayout(iz); v->setContentsMargins(0, 0, 0, 0);
     m_l = new QListView(iz); m_g = new ModeloGrupos(this); if (k == Artistas) m_g->setRepetido([c](const Grupo &g) { return c->analisis().nombresArtistas.contains(g.nombre); }); m_l->setModel(m_g); m_l->setItemDelegate(new DelegadoGrupo(this)); m_l->setUniformItemSizes(true); m_l->setMouseTracking(true);
     m_l->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel); m_l->setContextMenuPolicy(Qt::CustomContextMenu); m_l->setMinimumWidth(150);
@@ -261,7 +269,6 @@ PaginaGrupos::PaginaGrupos(Clase k, Controlador *c, QWidget *p) : Pagina(c, p), 
     if (k == Listas) { auto *b = boton("Lista nueva…", iz); v->addWidget(b); connect(b, &QPushButton::clicked, this, [this] { bool ok = false; const QString n = QInputDialog::getText(this, "Lista nueva", "Nombre de la lista:", QLineEdit::Normal, {}, &ok).trimmed(); if (ok && !n.isEmpty()) protegido("Listas", [&] { m_c->bib.crearLista(n); refrescar(); }); }); }
     m_t = new TablaPistas(c, s);
     s->addWidget(iz); s->addWidget(m_t->marco()); s->setStretchFactor(1, 1); s->setSizes({190, 600});
-    l->addWidget(s);
     m_vacio = rotulo(k == Listas ? "Crea una lista, o selecciona canciones y elige «Agregar a una lista»." : "Tu música aparecerá aquí cuando agregues una carpeta en «Ajustes».", "tenue", this); m_vacio->setAlignment(Qt::AlignCenter); l->addWidget(m_vacio);
     connect(c, &Controlador::duplicadosCambiados, m_l->viewport(), qOverload<>(&QWidget::update));
     connect(m_l->selectionModel(), &QItemSelectionModel::currentChanged, this, [this] { mostrar(); });
@@ -286,8 +293,18 @@ void PaginaGrupos::mostrar() {
     const auto i = m_l->currentIndex();
     protegido("Biblioteca", [&] { m_t->setLista(m_k == Listas && i.isValid() ? m_g->grupo(i.row()).id : 0); m_t->setIds(i.isValid() ? idsDe(m_g->grupo(i.row())) : QVector<qint64>()); });
 }
+void PaginaGrupos::abrirArtista(const QString &nombre) {
+    if (enBloques() && m_mos) { m_mos->abrirArtista(nombre); return; }
+    for (int i = 0; i < m_g->rowCount(); ++i) if (m_g->grupo(i).nombre == nombre) { m_l->setCurrentIndex(m_g->index(i)); m_l->scrollTo(m_g->index(i), QAbstractItemView::PositionAtCenter); return; }
+}
 void PaginaGrupos::refrescar() {
     protegido("Biblioteca", [&] {
+        if (enBloques() && m_c->bib.total() > 0) {
+            if (!m_mos) { m_mos = new Mosaico(m_c, m_s); m_mos->setClase(Mosaico::Artistas); m_s->addWidget(m_mos); }
+            m_mos->refrescar(m_b); m_s->setCurrentWidget(m_mos); m_s->show(); m_vacio->hide();
+            return;
+        }
+        m_s->setCurrentWidget(m_lista);
         const auto g = m_k == Artistas ? m_c->bib.artistas(m_b) : m_k == Generos ? m_c->bib.generos(m_b) : m_c->bib.listas();
         const auto i = m_l->currentIndex();
         const Grupo previo = i.isValid() ? m_g->grupo(i.row()) : Grupo{};
@@ -299,73 +316,29 @@ void PaginaGrupos::refrescar() {
         m_l->verticalScrollBar()->setValue(y);
         mostrar();
         const bool nada = g.isEmpty() && m_b.isEmpty() && m_k != Listas;
-        m_vacio->setVisible(nada); m_l->parentWidget()->parentWidget()->setVisible(!nada);
+        m_vacio->setVisible(nada); m_s->setVisible(!nada);
     });
 }
 
 // ---------------------------------------------------------------- álbumes
 
 PaginaAlbumes::PaginaAlbumes(Controlador *c, QWidget *p) : Pagina(c, p) {
-    auto *l = new QVBoxLayout(this); l->setContentsMargins(4, 4, 4, 4);
-    m_s = new QStackedWidget(this); l->addWidget(m_s);
-    m_l = new QListView(m_s); m_g = new ModeloGrupos(this); m_g->setRepetido([c](const Grupo &g) { return c->analisis().claveAlbumes.contains(g.nombre + '\n' + g.detalle); }); m_l->setModel(m_g);
-    m_l->setViewMode(QListView::IconMode); m_l->setResizeMode(QListView::Adjust); m_l->setMovement(QListView::Static); m_l->setUniformItemSizes(true); m_l->setLayoutMode(QListView::Batched); m_l->setBatchSize(400);
-    m_l->setItemDelegate(new DelegadoAlbum(&c->caratulas, this)); m_l->setMouseTracking(true); m_l->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel); m_l->setContextMenuPolicy(Qt::CustomContextMenu);
-    m_l->verticalScrollBar()->setSingleStep(40);
-    connect(&c->caratulas, &CargadorCaratulas::lista, m_l->viewport(), qOverload<>(&QWidget::update));
-    connect(c, &Controlador::duplicadosCambiados, m_l->viewport(), qOverload<>(&QWidget::update));
-    m_s->addWidget(m_l);
-    auto *d = new QWidget(m_s); auto *v = new QVBoxLayout(d); v->setContentsMargins(8, 8, 8, 0);
-    auto *h = new QHBoxLayout; m_im = new QLabel(d); m_im->setFixedSize(136, 140);
-    auto *tx = new QVBoxLayout; m_titulo = rotulo({}, "titulo", d); m_det = rotulo({}, "tenue", d);
-    auto *bs = new QHBoxLayout; auto *rep = boton("Reproducir", d), *agr = boton("A la cola", d), *vol = boton("Volver", d); agr->setToolTip("Agregar el álbum al final de la cola"); vol->setToolTip("Volver a los álbumes");
-    bs->addWidget(rep); bs->addWidget(agr); bs->addWidget(vol); bs->addStretch();
-    tx->addStretch(); tx->addWidget(m_titulo); tx->addWidget(m_det); tx->addSpacing(6); tx->addLayout(bs); tx->addStretch();
-    h->addWidget(m_im); h->addSpacing(8); h->addLayout(tx, 1); v->addLayout(h);
-    m_t = new TablaPistas(c, d); v->addWidget(m_t->marco(), 1); m_s->addWidget(d);
-    connect(rep, &QPushButton::clicked, this, [this] { m_c->reproducirIds(m_t->modelo()->ids(), 0); });
-    connect(agr, &QPushButton::clicked, this, [this] { m_c->cola.agregar(m_t->modelo()->ids()); });
-    connect(vol, &QPushButton::clicked, this, [this] { m_s->setCurrentIndex(0); });
-    connect(m_l, &QListView::activated, this, [this](const QModelIndex &i) { abrir(m_g->grupo(i.row())); });
-    connect(m_l, &QListView::doubleClicked, this, [this](const QModelIndex &i) { abrir(m_g->grupo(i.row())); });
-    connect(m_l, &QWidget::customContextMenuRequested, this, [this](const QPoint &q) {
-        const auto i = m_l->indexAt(q); if (!i.isValid()) return;
-        const Grupo g = m_g->grupo(i.row());
-        QVector<qint64> ids; protegido("Biblioteca", [&] { ids = m_c->bib.idsDeAlbum(g.nombre, g.detalle); });
-        QMenu m(this); m.addAction("Reproducir", this, [this, ids] { m_c->reproducirIds(ids, 0); }); TablaPistas::menuComun(m, m_c, ids, this); m.exec(m_l->viewport()->mapToGlobal(q));
-    });
-    connect(&c->caratulas, &CargadorCaratulas::lista, this, [this](qint64 id) { if (id == m_abierto.ejemplo && m_s->currentIndex() == 1) abrir(m_abierto); });
+    auto *l = new QVBoxLayout(this); l->setContentsMargins(4, 4, 4, 4); l->setSpacing(2);
+    m_barra = new BarraVista(c, "albumes", {{Icono::Lista, "Ver en lista"}, {Icono::Bloques, "Ver en bloques, con carátulas"}}, 1, this); l->addWidget(m_barra);
+    m_mos = new Mosaico(c, this); m_mos->setLista(m_barra->vista() == 0); l->addWidget(m_mos, 1);
+    connect(m_barra, &BarraVista::elegida, this, [this](int v) { m_mos->inicio(); m_mos->setLista(v == 0); });
+    connect(m_barra, &BarraVista::ladoCambiado, m_mos, &Mosaico::formar);
 }
-void PaginaAlbumes::abrir(const Grupo &g) {
-    protegido("Álbum", [&] {
-        m_abierto = g;
-        const auto ids = m_c->bib.idsDeAlbum(g.nombre, g.detalle);
-        qint64 ms = 0; for (const auto &p : m_c->bib.pistas(ids)) ms += p.duracionMs;
-        m_t->setIds(ids);
-        m_titulo->setText(g.nombre);
-        m_det->setText(QString("%1%2 · %3 %4 · %5").arg(g.detalle, g.id ? " · " + QString::number(g.id) : QString()).arg(ids.size()).arg(ids.size() == 1 ? "canción" : "canciones").arg(duracionTexto(ms)));
-        QPixmap m(QSize(136, 140) * devicePixelRatioF()); m.setDevicePixelRatio(devicePixelRatioF()); m.fill(Qt::transparent);
-        { QPainter p(&m); ::pintarCaratula(p, QRectF(4, 3, 126, 126), m_c->caratulas.pedir(g.ejemplo)); }
-        m_im->setPixmap(m);
-        m_s->setCurrentIndex(1);
-    });
-}
-void PaginaAlbumes::refrescar() {
-    protegido("Biblioteca", [&] {
-        const auto g = m_c->bib.albumes(m_b);
-        const int y = m_l->verticalScrollBar()->value();
-        m_g->setGrupos(g);
-        m_l->doItemsLayout();
-        m_l->verticalScrollBar()->setValue(y);
-        if (m_s->currentIndex() == 1) { const auto ids = m_c->bib.idsDeAlbum(m_abierto.nombre, m_abierto.detalle); if (ids.isEmpty()) m_s->setCurrentIndex(0); else abrir(m_abierto); }
-    });
-}
+void PaginaAlbumes::refrescar() { protegido("Biblioteca", [&] { m_mos->refrescar(m_b); }); }
 
 // ---------------------------------------------------------------- canciones
 
 PaginaCanciones::PaginaCanciones(Controlador *c, QWidget *p) : Pagina(c, p) {
     auto *l = new QVBoxLayout(this); l->setContentsMargins(4, 4, 4, 2); l->setSpacing(2);
-    m_t = new TablaPistas(c, this); l->addWidget(m_t->marco(), 1);
+    m_barra = new BarraVista(c, "canciones", {{Icono::Lista, "Ver en lista"}, {Icono::Album, "Ver en bloques, por álbum"}, {Icono::Artista, "Ver en bloques, por artista"}}, 0, this); l->addWidget(m_barra);
+    connect(m_barra, &BarraVista::elegida, this, [this] { refrescar(); }); connect(m_barra, &BarraVista::ladoCambiado, this, [this] { if (m_mos) m_mos->formar(); });
+    m_s = new QStackedWidget(this); l->addWidget(m_s, 1);
+    m_t = new TablaPistas(c, m_s); m_s->addWidget(m_t->marco());
     m_n = rotulo({}, "tenue", this); m_n->setContentsMargins(8, 0, 0, 2); l->addWidget(m_n);
     m_t->horizontalHeader()->setSectionsClickable(true);
     m_t->horizontalHeader()->setToolTip("Clic en un encabezado para ordenar");
@@ -378,6 +351,13 @@ PaginaCanciones::PaginaCanciones(Controlador *c, QWidget *p) : Pagina(c, p) {
 }
 void PaginaCanciones::refrescar() {
     protegido("Biblioteca", [&] {
+        if (const int v = m_barra->vista(); v > 0) {
+            if (!m_mos) { m_mos = new Mosaico(m_c, m_s); m_s->addWidget(m_mos); }
+            m_mos->setClase(v == 1 ? Mosaico::Albumes : Mosaico::Artistas);
+            m_mos->refrescar(m_b); m_s->setCurrentWidget(m_mos); m_n->hide();
+            return;
+        }
+        m_s->setCurrentIndex(0); m_n->show();
         const int y = m_t->verticalScrollBar()->value();
         const auto ids = m_c->bib.ids(m_b, m_o, m_desc);
         m_t->setIds(ids);
@@ -504,6 +484,11 @@ PaginaCelular::PaginaCelular(Controlador *c, QWidget *p) : Pagina(c, p) {
     m_dir = rotulo({}, "", w); m_dir->setTextInteractionFlags(Qt::TextSelectableByMouse); iz->addWidget(m_dir);
     m_ult = rotulo({}, "tenue", w); iz->addWidget(m_ult);
     iz->addSpacing(8);
+    iz->addWidget(rotulo("Copiar por cable", "titulo", w));
+    m_cable = rotulo({}, "", w); iz->addWidget(m_cable);
+    m_barra = new QProgressBar(w); m_barra->setTextVisible(false); m_barra->setRange(0, 1000); iz->addWidget(m_barra);
+    auto *fc = new QHBoxLayout; m_todo = boton("Copiar toda la música…", w); m_alto = boton("Detener", w); fc->addWidget(m_todo); fc->addWidget(m_alto); fc->addStretch(); iz->addLayout(fc);
+    iz->addSpacing(8);
     iz->addWidget(rotulo("Celulares emparejados", "titulo", w));
     m_disp = new QWidget(w); new QVBoxLayout(m_disp); m_disp->layout()->setContentsMargins(0, 0, 0, 0); iz->addWidget(m_disp);
     iz->addStretch();
@@ -518,6 +503,15 @@ PaginaCelular::PaginaCelular(Controlador *c, QWidget *p) : Pagina(c, p) {
     auto *cf = boton("Copiar la orden para permitirlo", w); de->addWidget(cf, 0, Qt::AlignLeft);
     de->addStretch();
 
+    connect(m_todo, &QPushButton::clicked, this, [this] { protegido("Copiar al celular", [&] { copiarPorCable(this, m_c, m_c->bib.ids({}, Biblioteca::PorArtista)); }); });
+    connect(m_alto, &QPushButton::clicked, this, [this] { m_alto->setEnabled(false); m_cable->setText("Terminando la canción en curso…"); m_c->copiador.detener(); });
+    connect(&c->copiador, &Copiador::avance, this, [this](int n, int t, const QString &q, qint64 b, qint64 tb) {
+        cable(true);
+        m_barra->setValue(tb > 0 ? int(b * 1000 / tb) : 0);
+        if (m_alto->isEnabled()) m_cable->setText(QString("%L1 de %L2 · %3 de %4\n%5").arg(std::min(n + 1, t)).arg(t).arg(tamanoTexto(b), tamanoTexto(tb), q));
+    });
+    connect(c, &Controlador::copiaTerminada, this, [this] { cable(false); });
+    cable(false);
     connect(m_act, &QCheckBox::toggled, this, [this](bool a) { m_c->activarServidor(a); });
     connect(cf, &QPushButton::clicked, this, [this] {
         QApplication::clipboard()->setText(QString("sudo ufw allow %1/tcp && sudo ufw allow %2/udp").arg(m_c->puerto()).arg(m_c->puerto() + 1));
@@ -538,6 +532,10 @@ PaginaCelular::PaginaCelular(Controlador *c, QWidget *p) : Pagina(c, p) {
     connect(c->servidor, &Servidor::actividad, this, [this](const QString &t) { m_ult->setText("Último envío: " + t); });
     m_est->setText("Apagado");
     { const QSignalBlocker b(m_act); m_act->setChecked(c->servidorActivo()); }
+}
+void PaginaCelular::cable(bool copiando) {
+    m_barra->setVisible(copiando); m_alto->setVisible(copiando); m_todo->setVisible(!copiando);
+    if (!copiando) { m_alto->setEnabled(true); m_cable->setText("Conecta el celular, desbloquéalo y elige «Transferir archivos». Luego haz clic derecho sobre canciones, álbumes, artistas o listas y elige «Copiar al celular por cable»."); }
 }
 void PaginaCelular::refrescar() {
     protegido("Mi celular", [&] {
@@ -601,6 +599,13 @@ PaginaAjustes::PaginaAjustes(Controlador *c, QWidget *p) : Pagina(c, p) {
     connect(x, &QPushButton::clicked, this, [this] { if (m_c->bib.carpetas().isEmpty()) m_prog->setText("Primero agrega una carpeta."); else { m_prog->setText("Explorando…"); m_c->explorar(); } });
     connect(&c->explorador, &Explorador::avance, this, [this](int r, int n, const QString &d) { m_prog->setText(QString("Explorando: %L1 archivos revisados, %L2 agregados · %3").arg(r).arg(n).arg(d)); });
     connect(&c->explorador, &Explorador::terminado, this, [this](int t, int, int, int f) { m_prog->setText(QString("%L1 canciones en la biblioteca.%2").arg(t).arg(f ? QString(" %1 archivos dañados se omitieron; el detalle está en «Diagnóstico».").arg(f) : QString())); });
+    l->addWidget(rotulo("Carátulas", "titulo", this));
+    auto *k1 = new QCheckBox("Guardar las carátulas descargadas en la carpeta de cada álbum", this), *k2 = new QCheckBox("Descargar sola la carátula de los álbumes nuevos que no la tengan", this);
+    k1->setToolTip("Queda como cover.jpg y la ven también otros programas. Nunca reemplaza una imagen que ya esté ahí."); k2->setToolTip("Consulta MusicBrainz por internet con el nombre del artista y del álbum");
+    k1->setChecked(c->caratulasEnCarpeta()); k2->setChecked(c->ajustes.value("caratulas/automatico", false).toBool());
+    connect(k1, &QCheckBox::toggled, this, [this](bool v) { m_c->ajustes.setValue("caratulas/carpeta", v); });
+    connect(k2, &QCheckBox::toggled, this, [this](bool v) { m_c->ajustes.setValue("caratulas/automatico", v); if (v) m_c->descargarCaratulas(); });
+    l->addWidget(k1); l->addWidget(k2);
     refrescar();
 }
 void PaginaAjustes::refrescar() { protegido("Carpetas", [&] { const auto c = m_c->bib.carpetas(); if (c != m_m->stringList()) m_m->setStringList(c); }); m_pieles->update(); for (auto *w : m_pieles->findChildren<QWidget *>()) w->update(); }

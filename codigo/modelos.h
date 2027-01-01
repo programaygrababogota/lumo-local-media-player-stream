@@ -112,13 +112,15 @@ public:
     ~CargadorCaratulas() override;
     // Devuelve la imagen si ya está; si no, la pide y avisa después.
     QPixmap *pedir(qint64 pista);
+    void olvidar(const QVector<qint64> &pistas);
 signals:
     void lista(qint64 pista);
 private:
     Biblioteca *m_b;
     QThreadPool m_hilos;
-    QCache<qint64, QPixmap> m_cache{220};
+    QCache<qint64, QPixmap> m_cache{320};
     QSet<qint64> m_pedidas;
+    int m_epoca = 0; // lo pedido antes de un cambio de carátula no se guarda
 };
 
 class DelegadoCola : public QStyledItemDelegate {
@@ -139,10 +141,26 @@ class DelegadoAlbum : public QStyledItemDelegate {
     Q_OBJECT
 public:
     DelegadoAlbum(CargadorCaratulas *c, QObject *p) : QStyledItemDelegate(p), m_c(c) {}
-    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override { return {146, 186}; }
+    void setForma(bool lista, int lado) { m_lista = lista; m_lado = lado; }
+    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override { return m_lista ? QSize(200, 52) : QSize(m_lado + 24, m_lado + 64); }
     void paint(QPainter *p, const QStyleOptionViewItem &o, const QModelIndex &i) const override;
 private:
     CargadorCaratulas *m_c;
+    bool m_lista = false;
+    int m_lado = 122;
 };
+// Clasificación: puesto, carátula, nombre y cuántas veces se oyó
+class DelegadoPuesto : public QStyledItemDelegate {
+    Q_OBJECT
+public:
+    DelegadoPuesto(CargadorCaratulas *c, QObject *p) : QStyledItemDelegate(p), m_c(c) {}
+    void setMayor(int n) { m_mayor = std::max(1, n); }
+    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override { return {200, 56}; }
+    void paint(QPainter *p, const QStyleOptionViewItem &o, const QModelIndex &i) const override;
+private:
+    CargadorCaratulas *m_c;
+    int m_mayor = 1;
+};
+void pintarPila(QPainter &p, const QRectF &r, CargadorCaratulas *c, const QVector<qint64> &otros, qint64 ejemplo);
 void pintarSeleccion(QPainter *p, const QRectF &r, bool seleccion, bool encima);
 void pintarCaratula(QPainter &p, const QRectF &r, const QPixmap *m); // con brillo de estuche plástico

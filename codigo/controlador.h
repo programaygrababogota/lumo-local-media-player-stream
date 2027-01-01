@@ -2,11 +2,13 @@
 // Une la cola, el motor y la biblioteca. Toda la lógica de reproducción vive aquí.
 #pragma once
 #include "borrado.h"
+#include "cable.h"
 #include "corrector.h"
 #include "duplicados.h"
 #include "modelos.h"
 #include "motor.h"
 #include "organizador.h"
+#include "portadas.h"
 #include "servidor.h"
 #include <QSettings>
 #include <memory>
@@ -23,6 +25,8 @@ public:
     CargadorCaratulas caratulas;
     Explorador explorador;
     Borrador borrador;
+    Copiador copiador;
+    Portadas portadas;
     Organizador organizador;
     Corrector corrector;
     QSettings ajustes;
@@ -50,12 +54,19 @@ public:
     void setSalida(const QString &s);
 
     Pista actual() const { return m_pista; }
+    QString base() const { return m_base; }
     void restaurar();
     void guardarSesion();
     void explorar();
     void avisar(const QString &t, bool error = false);
     // Borrar y organizar tocan archivos: van de a uno y nunca junto con una exploración.
-    bool ocupado() const { return borrador.isRunning() || organizador.ocupado() || corrector.ocupado(); }
+    bool ocupado() const { return borrador.isRunning() || organizador.ocupado() || corrector.ocupado() || copiador.isRunning(); }
+    bool copiarAlCelular(const Celular &a, const QVector<qint64> &ids);
+    // Carátulas de MusicBrainz
+    bool descargarCaratulas();
+    bool ponerCaratula(const QString &album, const QString &artista, const QByteArray &imagen);
+    bool quitarCaratula(const QString &album, const QString &artista);
+    bool caratulasEnCarpeta() const { return ajustes.value("caratulas/carpeta", true).toBool(); }
     bool borrar(const PedidoBorrado &p);
     bool organizar(const QString &carpeta, const OpcionesOrganizar &o, bool aplicar);
     bool deshacerOrganizar();
@@ -81,11 +92,15 @@ signals:
     void restaurada();
     void duplicadosCambiados();
     void borradoTerminado(const ResultadoBorrado &r);
+    void copiaTerminada(const ResultadoCopia &r);
+    void escuchaAnotada();
+    void caratulasBuscadas(const ResultadoPortadas &r);
 
 private:
     void preparar();
     bool libre();
     void alBorrar(const ResultadoBorrado &r);
+    void caratulaNueva(const QVector<qint64> &ids);
     void alMover(const QVector<QPair<QString, QString>> &movidas);
     void volverAPreparar() { m_preparada = 0; if (motor.estado() != Motor::Detenido) preparar(); }
     void alFallar(qint64 ficha, const QString &detalle, int etapa);
@@ -97,7 +112,9 @@ private:
     AjusteEcualizador m_eq;
     ModoCanales m_modo = ModoCanales::Automatico;
     qint64 m_preparada = 0;
-    QTimer m_guardar;
+    QTimer m_guardar, m_tOido;
+    qint64 m_oido = 0; // milisegundos realmente oídos de la canción actual
+    bool m_contada = false;
     QString m_base;
     Analisis m_analisis;
     std::atomic<bool> m_pararAnalisis{false};

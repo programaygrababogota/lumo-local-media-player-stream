@@ -21,9 +21,10 @@ public class Aplicacion extends Application {
     private final ExecutorService hilos = Executors.newFixedThreadPool(4);
     Base base;
     Caratulas caratulas;
+    Sonido sonido;
     SharedPreferences ajustes;
     // Un solo observador por pantalla; los servicios avisan por aquí.
-    interface Oyente { void cambioReproduccion(); void cambioDescargas(); void aviso(String t); void cambioCatalogo(); }
+    interface Oyente { void cambioReproduccion(); void cambioDescargas(); void aviso(String t); void cambioCatalogo(); void borrarExternas(java.util.List<Cancion> l); }
     Oyente oyente;
 
     @Override public void onCreate() {
@@ -35,6 +36,11 @@ public class Aplicacion extends Application {
         try { base = new Base(this); }
         catch (android.database.sqlite.SQLiteException e) { Errores.anotar("Base de datos dañada: se crea de nuevo", e); deleteDatabase("lumo.db"); base = new Base(this); }
         caratulas = new Caratulas(this);
+        sonido = new Sonido(ajustes);
+        recuperarCola();
+        try {
+            getContentResolver().registerContentObserver(android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, new android.database.ContentObserver(principal) { @Override public void onChange(boolean propio) { principal.removeCallbacks(musicaNueva); principal.postDelayed(musicaNueva, 6000); } });
+        } catch (RuntimeException e) { Errores.anotar("Vigilancia de la música del celular", e); }
         NotificationManager n = getSystemService(NotificationManager.class);
         NotificationChannel r = new NotificationChannel("musica", "Reproducción", NotificationManager.IMPORTANCE_LOW), d = new NotificationChannel("descargas", "Descargas", NotificationManager.IMPORTANCE_LOW);
         r.setShowBadge(false); d.setShowBadge(false);
@@ -50,6 +56,79 @@ public class Aplicacion extends Application {
     void guardarPerfil() { ajustes.edit().putString("perfil", cliente.guardar()).apply(); }
     int calidad() { return ajustes.getInt("calidad", AUTOMATICA); }
     boolean liviana() { int q = calidad(); return q == LIVIANA || q == AUTOMATICA && cliente.remota(); }
+
+    // ------------------------------------------------------------ cola guardada
+
+    private boolean recuperando = true; private final Runnable escribir = new Runnable() { @Override public void run() { escribirCola(); } };
+    /** La cola, el orden y la posición siguen ahí al volver a abrir, como en el computador. */
+    void guardarCola() { principal.removeCallbacks(escribir); principal.postDelayed(escribir, 1500); }
+    private void escribirCola() {
+        if (recuperando) return;
+        final java.util.List<Cancion> l = new java.util.ArrayList<>(Reproductor.cola), o = Reproductor.ordenOriginal == null ? null : new java.util.ArrayList<>(Reproductor.ordenOriginal);
+        final int i = Reproductor.indice;
+        ajustes.edit().putLong("colaPosicion", Reproductor.posicion()).putInt("repetir", Reproductor.repetir).putBoolean("aleatorio", Reproductor.aleatorio).apply();
+        ejecutar(new Tarea<Void>() {
+            @Override public Void hacer() throws Exception {
+                org.json.JSONArray a = new org.json.JSONArray(), b = new org.json.JSONArray();
+                java.util.Map<Cancion, Integer> donde = new java.util.IdentityHashMap<>();
+                for (Cancion c : l) { donde.put(c, a.length()); a.put(c.json()); }
+                if (o != null) for (Cancion c : o) if (donde.containsKey(c)) b.put((int) donde.get(c));
+                byte[] d = new org.json.JSONObject().put("indice", i).put("cola", a).put("orden", b).toString().getBytes("UTF-8");
+                synchronized (escribir) {
+                    java.io.File f = new java.io.File(getFilesDir(), "cola.json"), t = new java.io.File(getFilesDir(), "cola.nueva");
+                    try (java.io.FileOutputStream s = new java.io.FileOutputStream(t)) { s.write(d); }
+                    if (!t.renameTo(f)) throw new java.io.IOException("no se pudo guardar la cola");
+                }
+                return null;
+            }
+            @Override public void listo(Void r) { }
+            @Override public void fallo(Throwable e) { }
+        });
+    }
+    private void recuperarCola() {
+        Reproductor.repetir = Math.max(0, Math.min(2, ajustes.getInt("repetir", 0))); Reproductor.aleatorio = ajustes.getBoolean("aleatorio", false);
+        ejecutar(new Tarea<org.json.JSONObject>() {
+            @Override public org.json.JSONObject hacer() throws Exception {
+                java.io.File f = new java.io.File(getFilesDir(), "cola.json");
+                if (!f.exists()) return null;
+                try (java.io.InputStream i = new java.io.FileInputStream(f)) { return new org.json.JSONObject(new String(Cliente.leerTodo(i, 64 * 1024 * 1024), "UTF-8")); }
+            }
+            @Override public void listo(org.json.JSONObject o) {
+                recuperando = false;
+                if (o == null || !Reproductor.cola.isEmpty()) return;
+                org.json.JSONArray a = o.optJSONArray("cola"), b = o.optJSONArray("orden");
+                for (int i = 0; a != null && i < a.length(); i++) if (a.optJSONObject(i) != null) Reproductor.cola.add(Cancion.de(a.optJSONObject(i)));
+                if (Reproductor.cola.isEmpty()) return;
+                Reproductor.indice = Math.max(0, Math.min(Reproductor.cola.size() - 1, o.optInt("indice")));
+                if (b != null && b.length() == Reproductor.cola.size()) { Reproductor.ordenOriginal = new java.util.ArrayList<>(); for (int i = 0; i < b.length(); i++) Reproductor.ordenOriginal.add(Reproductor.cola.get(Math.max(0, Math.min(Reproductor.cola.size() - 1, b.optInt(i))))); }
+                Reproductor.retomar = Math.max(0, ajustes.getLong("colaPosicion", 0));
+                avisar(0, null);
+            }
+            @Override public void fallo(Throwable e) { recuperando = false; }
+        });
+    }
+
+    // ------------------------------------------------------------ música que ya estaba en el celular
+
+    private final Runnable musicaNueva = new Runnable() { @Override public void run() { if (oyente != null && Descargas.actual == 0) buscarLocales(false); } };
+    private boolean buscandoLocales;
+    /** Reconoce lo copiado por cable o por cualquier otro medio y lo da por descargado. */
+    void buscarLocales(final boolean pedida) {
+        if (!cliente.emparejado() || !Locales.permitido(this)) return;
+        if (buscandoLocales) { if (pedida) avisar(2, "Ya se está revisando la música del celular"); return; }
+        buscandoLocales = true;
+        if (pedida) avisar(2, "Revisando la música del celular…");
+        ejecutar(new Tarea<Locales.Resultado>() {
+            @Override public Locales.Resultado hacer() throws Exception { return Locales.buscar(Aplicacion.this, pedida); }
+            @Override public void listo(Locales.Resultado r) {
+                buscandoLocales = false;
+                if (r.nuevas > 0) avisar(2, r.nuevas == 1 ? "Una canción ya estaba en este celular: quedó como descargada" : r.nuevas + " canciones ya estaban en este celular: quedaron como descargadas");
+                else if (pedida) avisar(2, r.versionVieja ? "Actualiza Lumo en el computador a la versión 1.4 para reconocer esta música" : r.total > 0 ? "Nada nuevo. Ya se reconocían " + r.total + " canciones copiadas al celular" : "No hay en el celular música que también esté en el computador");
+                if (r.nuevas + r.ausentes > 0) avisar(1, null);
+            }
+            @Override public void fallo(Throwable e) { buscandoLocales = false; if (pedida) avisar(2, Errores.explicar(e)); }
+        });
+    }
 
     // ------------------------------------------------------------ batería
 
@@ -100,6 +179,8 @@ public class Aplicacion extends Application {
                 if (otra[0]) Reproductor.vaciar();
                 if (!r.cambios.isEmpty()) Reproductor.sustituir(r.cambios);
                 reemplazos.addAll(r.reemplazos);
+                if (!r.externas.isEmpty() && oyente != null) oyente.borrarExternas(r.externas);
+                buscarLocales(false);
                 if (r.borradas > 0) avisar(2, r.borradas == 1 ? "Se borró de este celular una canción que borraste en el computador" : "Se borraron de este celular " + r.borradas + " canciones que borraste en el computador");
                 if (oyente != null && (otra[0] || !r.cambios.isEmpty())) oyente.cambioCatalogo();
             }

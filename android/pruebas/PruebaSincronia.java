@@ -37,6 +37,10 @@ public class PruebaSincronia {
         ok(r.reemplazos.isEmpty(), "no ofrece una copia que también se borró");
         c = new Celular().con(u, true).con(k, true); r = new Sincronia.Resultado(); Sincronia.aplicar(new JSONArray().put(borrada(1, 1, "Uno", "A", k)), true, c, r); ok(r.reemplazos.isEmpty(), "no ofrece la que ya está en el celular");
         c = new Celular().con(cancion(-4, "Uno", "A"), true); r = new Sincronia.Resultado(); Sincronia.aplicar(new JSONArray().put(borrada(1, -4, "Uno", "A", null)).put("basura").put(JSONObject.NULL), true, c, r); ok(c.fuera.isEmpty(), "ignora datos sin sentido");
+        Cancion ex = cancion(5, "Por cable", "C"); ex.externa = true; c = new Celular().con(ex, true).con(u, true); r = new Sincronia.Resultado();
+        Sincronia.aplicar(new JSONArray().put(borrada(1, 5, "Por cable", "C", null)).put(borrada(2, 1, "Uno", "A", null)), true, c, r);
+        ok(c.fuera.equals(Collections.singletonList(1L)) && r.externas.size() == 1 && r.externas.get(0).id == 5 && r.borradas == 1 && r.hasta == 2, "lo copiado por cable no se borra sin permiso: se aparta para preguntar");
+        ok(Cancion.de(ex.json()).externa && !Cancion.de(u.json()).externa, "recuerda cuáles copió el usuario");
         r = new Sincronia.Resultado(); Sincronia.aplicar(null, true, c, r); ok(r.hasta == 0, "respuesta vacía");
         System.out.println(bien + " correctas, " + mal + " fallas"); System.exit(mal == 0 ? 0 : 1);
     }

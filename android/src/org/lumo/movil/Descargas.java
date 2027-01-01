@@ -163,6 +163,7 @@ public class Descargas extends Service {
     /** Borra la copia del celular; el original del computador no se toca. */
     static void borrar(Context x, Cancion c) {
         Cancion d = Aplicacion.yo.base.descargada(c.id);
+        if (d != null && d.externa) return; // la borra Android, con permiso: ver Principal.borrarExternas
         if (d != null) try { x.getContentResolver().delete(Uri.parse(d.uri), null, null); } catch (RuntimeException e) { Errores.anotar("Borrar descarga", e); }
         Aplicacion.yo.base.quitar(c.id);
         Aplicacion.yo.avisar(1, null);

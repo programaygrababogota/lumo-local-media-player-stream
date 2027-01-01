@@ -47,17 +47,38 @@ public class Base extends SQLiteOpenHelper {
         } finally { d.endTransaction(); }
         return n;
     }
+    /** Anota como descargadas las canciones que ya estaban en el celular. */
+    synchronized int reconocer(List<Cancion> l) {
+        SQLiteDatabase d = getWritableDatabase(); int n = 0;
+        d.beginTransaction();
+        try {
+            for (Cancion c : l) { int e = estado(c.id); if (e == LISTA || e == BAJANDO) continue; guardar(d, c, LISTA, null, 0); n++; }
+            d.setTransactionSuccessful();
+        } finally { d.endTransaction(); }
+        return n;
+    }
+    /** Cuántas canciones de un artista («» como álbum) o de un álbum están en el celular. */
+    synchronized int cuantas(String artista, String album) {
+        if (porGrupo == null) {
+            porGrupo = new HashMap<>();
+            try (Cursor q = getReadableDatabase().rawQuery("SELECT artista,album,count(*) FROM descargas WHERE estado=" + LISTA + " AND id>0 GROUP BY artista,album", null)) {
+                while (q.moveToNext()) { int n = q.getInt(2); String a = q.getString(0); porGrupo.put(a + "\n" + q.getString(1), n); Integer t = porGrupo.get(a + "\n"); porGrupo.put(a + "\n", n + (t == null ? 0 : t)); }
+            }
+        }
+        Integer n = porGrupo.get(artista + "\n" + album); return n == null ? 0 : n;
+    }
+    private Map<String, Integer> porGrupo; // se rehace cuando algo cambia
     private void guardar(SQLiteDatabase d, Cancion c, int estado, String error, long orden) {
         ContentValues v = new ContentValues();
         v.put("id", c.id); v.put("datos", c.json().toString()); v.put("estado", estado); v.put("error", error); v.put("artista", c.albumArtista); v.put("album", c.album); v.put("orden", orden);
         d.insertWithOnConflict("descargas", null, v, SQLiteDatabase.CONFLICT_REPLACE);
-        estados.put(c.id, estado);
+        estados.put(c.id, estado); porGrupo = null;
     }
     synchronized void cambiar(Cancion c, int estado, String error) {
         ContentValues v = new ContentValues(); v.put("estado", estado); v.put("error", error); v.put("datos", c.json().toString());
-        if (getWritableDatabase().update("descargas", v, "id=" + c.id, null) > 0) estados.put(c.id, estado);
+        if (getWritableDatabase().update("descargas", v, "id=" + c.id, null) > 0) { estados.put(c.id, estado); porGrupo = null; }
     }
-    synchronized void quitar(long id) { getWritableDatabase().delete("descargas", "id=" + id, null); estados.remove(id); }
+    synchronized void quitar(long id) { getWritableDatabase().delete("descargas", "id=" + id, null); estados.remove(id); porGrupo = null; }
     synchronized void quitarPendientes() { getWritableDatabase().delete("descargas", "estado IN(" + PENDIENTE + "," + FALLIDA + ")", null); java.util.Iterator<Integer> i = estados.values().iterator(); while (i.hasNext()) { int e = i.next(); if (e == PENDIENTE || e == FALLIDA) i.remove(); } }
     synchronized void reintentar() { getWritableDatabase().execSQL("UPDATE descargas SET estado=" + PENDIENTE + ",error=NULL WHERE estado=" + FALLIDA); for (Map.Entry<Long, Integer> e : estados.entrySet()) if (e.getValue() == FALLIDA) e.setValue(PENDIENTE); }
     synchronized void vaciar() { getWritableDatabase().delete("descargas", null, null); estados.clear(); }
@@ -90,13 +111,14 @@ public class Base extends SQLiteOpenHelper {
         try {
             d.delete("descargas", "id>0 AND estado<>" + LISTA, null);
             for (Descarga x : todas()) if (x.c.id > 0) {
+                if (x.c.externa) { d.delete("descargas", "id=" + x.c.id, null); continue; } // se vuelve a reconocer con la biblioteca nueva
                 long viejo = x.c.id; x.c.id = libre--;
                 ContentValues v = new ContentValues(); v.put("id", x.c.id); v.put("datos", x.c.json().toString());
                 d.update("descargas", v, "id=" + viejo, null); r.put(viejo, x.c.id);
             }
             d.setTransactionSuccessful();
         } finally { d.endTransaction(); }
-        estados.clear();
+        estados.clear(); porGrupo = null;
         try (Cursor q = d.rawQuery("SELECT id,estado FROM descargas", null)) { while (q.moveToNext()) estados.put(q.getLong(0), q.getInt(1)); }
         return r;
     }

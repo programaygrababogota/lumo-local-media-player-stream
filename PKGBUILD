@@ -1,12 +1,12 @@
 # Paquete local de Lumo para CachyOS y Arch Linux.
 pkgname=lumo-reproductor
-pkgver=1.3.0
+pkgver=1.4.0
 pkgrel=1
 pkgdesc="Reproductor de música con estética de los 2000, ecualizador, sonido 7.1 y envío al celular"
 arch=('x86_64')
 license=('GPL-3.0-or-later' 'MIT')
 depends=('qt6-base' 'ffmpeg' 'libpulse' 'sqlite' 'taglib' 'hicolor-icon-theme')
-optdepends=('pipewire-pulse: servidor de sonido recomendado' 'qt6-wayland: ventana nativa en Wayland' 'tailscale: usar el celular fuera de la casa')
+optdepends=('kio-extras: copiar música al celular por cable en Plasma' 'pipewire-pulse: servidor de sonido recomendado' 'qt6-wayland: ventana nativa en Wayland' 'tailscale: usar el celular fuera de la casa')
 makedepends=('cmake' 'pkgconf')
 conflicts=('cromo-reproductor')
 options=('!debug')

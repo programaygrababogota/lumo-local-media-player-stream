@@ -8,6 +8,9 @@
 // Muestra qué se va a borrar y cómo; devuelve verdadero si el usuario aceptó y el borrado empezó.
 bool confirmarBorrado(QWidget *padre, Controlador *c, const QVector<qint64> &ids, const QHash<qint64, qint64> &reemplazos = {}, const QString &nota = {});
 
+// Elige a qué celular conectado copiar y empieza la copia.
+void copiarPorCable(QWidget *padre, Controlador *c, const QVector<qint64> &ids);
+
 // Ficha de una de las dos copias comparadas
 class TarjetaCopia : public QWidget {
     Q_OBJECT

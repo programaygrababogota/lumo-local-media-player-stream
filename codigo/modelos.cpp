@@ -227,6 +227,9 @@ QVariant ModeloGrupos::data(const QModelIndex &i, int rol) const {
     if (rol == Qt::UserRole) return g.detalle;
     if (rol == Qt::UserRole + 1) return g.ejemplo;
     if (rol == Qt::UserRole + 2) return m_rep && m_rep(g);
+    if (rol == Qt::UserRole + 5) return g.cantidad;
+    if (rol == Qt::UserRole + 3) return QVariant::fromValue(g.otros);
+    if (rol == Qt::UserRole + 4) return (g.otros.isEmpty() && g.id > 0 ? QString("%1 · ").arg(g.id) : QString()) + (g.otros.isEmpty() ? QString("%L1 %2").arg(g.cantidad).arg(g.cantidad == 1 ? "canción" : "canciones") : QString());
     if (rol == Qt::ToolTipRole) return g.nombre + "\n" + g.detalle + (m_rep && m_rep(g) ? "\nPosible duplicado: compáralo en «Duplicados»" : "");
     return {};
 }
@@ -241,12 +244,18 @@ QPixmap *CargadorCaratulas::pedir(qint64 id) {
     m_pedidas.insert(id);
     Pista t;
     protegido("Carátula", [&] { t = m_b->pista(id); });
-    m_hilos.start([this, t, id] {
+    m_hilos.start([this, t, id, ep = m_epoca] {
         QImage im;
         protegido("Carátula", [&] { if (t.id) im = Caratulas::cargar(t, 260); });
-        QMetaObject::invokeMethod(this, [this, im, id] { m_pedidas.remove(id); m_cache.insert(id, new QPixmap(im.isNull() ? QPixmap() : QPixmap::fromImage(im))); emit lista(id); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(this, [this, im, id, ep] { m_pedidas.remove(id); if (ep != m_epoca) { emit lista(id); return; } m_cache.insert(id, new QPixmap(im.isNull() ? QPixmap() : QPixmap::fromImage(im))); emit lista(id); }, Qt::QueuedConnection);
     });
     return nullptr;
+}
+
+void CargadorCaratulas::olvidar(const QVector<qint64> &v) {
+    ++m_epoca;
+    for (qint64 id : v) m_cache.remove(id);
+    if (!v.isEmpty()) emit lista(v[0]); // las vistas se redibujan y la piden de nuevo
 }
 
 // ---------------------------------------------------------------- dibujo de filas
@@ -326,20 +335,74 @@ void pintarCaratula(QPainter &p, const QRectF &r, const QPixmap *m) {
     p.setPen(QPen(QColor(255, 255, 255, 70), 1)); p.setBrush(Qt::NoBrush); p.drawPath(c);
     p.restore();
 }
+// Un artista se muestra como una pila con sus álbumes; adelante va el primero que tenga carátula.
+void pintarPila(QPainter &p, const QRectF &r, CargadorCaratulas *c, const QVector<qint64> &otros, qint64 ejemplo) {
+    if (otros.size() < 2) { pintarCaratula(p, r, c->pedir(otros.isEmpty() ? ejemplo : otros[0])); return; }
+    QVector<qint64> v;
+    QVector<qint64> sin;
+    for (qint64 id : otros) { const QPixmap *x = c->pedir(id); (x && x->isNull() ? sin : v) << id; }
+    v += sin;
+    const int n = int(std::min<qsizetype>(3, v.size()));
+    const double paso = r.width() * 0.085, lado = r.width() - paso * (n - 1);
+    for (int k = n - 1; k >= 0; --k) {
+        const QRectF q(r.left() + paso * k, r.top() + paso * (n - 1 - k), lado, lado);
+        pintarCaratula(p, q, c->pedir(v[k]));
+        if (k) p.fillRect(q, QColor(0, 0, 0, 40 * k));
+    }
+}
 void DelegadoAlbum::paint(QPainter *p, const QStyleOptionViewItem &o, const QModelIndex &i) const {
     const Piel &k = piel();
-    const bool sel = o.state & QStyle::State_Selected;
+    const bool sel = o.state & QStyle::State_Selected, rep = i.data(Qt::UserRole + 2).toBool();
+    const auto otros = i.data(Qt::UserRole + 3).value<QVector<qint64>>();
+    const qint64 ej = i.data(Qt::UserRole + 1).toLongLong();
+    const QColor c1 = sel ? QColor(Qt::white) : k.texto, c2 = sel ? QColor(255, 255, 255, 200) : k.tenue;
     p->save();
     p->setFont(o.font);
     pintarSeleccion(p, o.rect, sel, o.state & QStyle::State_MouseOver);
-    const QRectF r(o.rect.left() + (o.rect.width() - 122) / 2.0, o.rect.top() + 10, 122, 122);
-    pintarCaratula(*p, r, m_c->pedir(i.data(Qt::UserRole + 1).toLongLong()));
-    if (i.data(Qt::UserRole + 2).toBool()) {
+    if (m_lista) {
+        pintarPila(*p, QRectF(o.rect.left() + 10, o.rect.top() + 5, 40, 40), m_c, otros, ej);
+        const QString d = i.data(Qt::UserRole + 4).toString();
+        const double a = d.isEmpty() ? 0 : QFontMetricsF(o.font).horizontalAdvance(d) + 14;
+        const QRectF r = QRectF(o.rect).adjusted(62, 6, -14, -6);
+        p->setPen(c2); p->drawText(r, Qt::AlignRight | Qt::AlignVCenter, d);
+        if (rep) pintarIcono(*p, Icono::Duplicados, QRectF(r.right() - a - 18, r.center().y() - 8, 16, 16), sel ? QColor(Qt::white) : QColor("#f0902a"));
+        dosLineas(p, r.adjusted(0, 0, -a - (rep ? 24 : 0), 0), i.data().toString(), i.data(Qt::UserRole).toString(), c1, c2, true);
+        p->restore();
+        return;
+    }
+    const QRectF r(o.rect.left() + (o.rect.width() - m_lado) / 2.0, o.rect.top() + 10, m_lado, m_lado);
+    pintarPila(*p, r, m_c, otros, ej);
+    if (rep) {
         // Etiqueta en la esquina de la carátula
         const QRectF e(r.right() - 66, r.top() + 6, 72, 18);
         pintarPildora(*p, e, 9, QColor("#f0902a"), 0, false);
         QFont f = o.font; f.setPixelSize(10); f.setBold(true); p->setFont(f); p->setPen(Qt::white); p->drawText(e, Qt::AlignCenter, "Repetido"); p->setFont(o.font);
     }
-    dosLineas(p, QRectF(o.rect.left() + 10, r.bottom() + 9, o.rect.width() - 20, 34), i.data().toString(), i.data(Qt::UserRole).toString(), sel ? QColor(Qt::white) : k.texto, sel ? QColor(255, 255, 255, 200) : k.tenue, true);
+    dosLineas(p, QRectF(o.rect.left() + 10, r.bottom() + 9, o.rect.width() - 20, 34), i.data().toString(), i.data(Qt::UserRole).toString(), c1, c2, true);
+    p->restore();
+}
+void DelegadoPuesto::paint(QPainter *p, const QStyleOptionViewItem &o, const QModelIndex &i) const {
+    const Piel &k = piel();
+    const bool sel = o.state & QStyle::State_Selected;
+    const QColor c1 = sel ? QColor(Qt::white) : k.texto, c2 = sel ? QColor(255, 255, 255, 200) : k.tenue;
+    p->save();
+    p->setFont(o.font); p->setRenderHint(QPainter::Antialiasing);
+    pintarSeleccion(p, o.rect, sel, o.state & QStyle::State_MouseOver);
+    const QRectF r(o.rect);
+    QFont f = o.font; f.setPixelSize(i.row() < 3 ? 20 : 15); f.setBold(true); p->setFont(f);
+    p->setPen(i.row() < 3 && !sel ? (k.texto.lightness() > 150 ? k.acento2 : k.acento) : c2);
+    p->drawText(QRectF(r.left() + 4, r.top(), 40, r.height()), Qt::AlignCenter, QString::number(i.row() + 1));
+    p->setFont(o.font);
+    pintarPila(*p, QRectF(r.left() + 48, r.top() + 6, 42, 42), m_c, i.data(Qt::UserRole + 3).value<QVector<qint64>>(), i.data(Qt::UserRole + 1).toLongLong());
+    const int n = i.data(Qt::UserRole + 5).toInt();
+    const double barra = r.width() > 460 ? std::min(190.0, r.width() * 0.28) : 0, veces = 74;
+    dosLineas(p, QRectF(r.left() + 104, r.top() + 8, r.width() - 104 - barra - veces - 22, r.height() - 16), i.data().toString(), i.data(Qt::UserRole).toString(), c1, c2, true);
+    if (barra > 0) {
+        const QRectF b(r.right() - veces - barra - 10, r.center().y() - 6, barra, 12);
+        pintarHueco(*p, b, 6, k.ledFondo);
+        QRectF l = b.adjusted(1.5, 1.5, -1.5, -1.5); l.setWidth(std::max(9.0, l.width() * n / m_mayor));
+        pintarPildora(*p, l, 4.5, k.acento, 0.2, false);
+    }
+    p->setPen(c2); p->drawText(QRectF(r.right() - veces - 4, r.top(), veces - 6, r.height()), Qt::AlignRight | Qt::AlignVCenter, QString("%L1 %2").arg(n).arg(n == 1 ? "vez" : "veces"));
     p->restore();
 }

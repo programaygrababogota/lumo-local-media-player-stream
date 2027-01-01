@@ -20,7 +20,7 @@ struct Pista {
 };
 Q_DECLARE_METATYPE(Pista)
 
-struct Grupo { QString nombre, detalle; int cantidad = 0; qint64 ejemplo = 0; qint64 id = 0; };
+struct Grupo { QString nombre, detalle; int cantidad = 0; qint64 ejemplo = 0; qint64 id = 0; QVector<qint64> otros; }; // otros: más álbumes del artista, para dibujarlos en pila
 
 QString normalizar(const QString &s); // minúsculas y sin tildes, para buscar y ordenar
 QString tamanoTexto(qint64 bytes);
@@ -89,6 +89,13 @@ public:
     // Los archivos cambiaron de lugar: conservan identidad, listas y copia en el celular.
     int cambiarRutas(const QVector<QPair<QString, QString>> &movidas);
 
+    // ---- Escuchas: una por cada canción oída al menos hasta la mitad (o cuatro minutos).
+    void anotarEscucha(const Pista &p);
+    // cantidad: veces; ejemplo: canción. dias=0: desde siempre. Solo lo que sigue en la biblioteca.
+    QVector<Grupo> masEscuchadas(int dias, int tope = 200) const;
+    QVector<Grupo> artistasMasEscuchados(int dias, int tope = 100) const;
+    void olvidarEscuchas();
+
     void ignorarDuplicado(const QString &firma);
     void olvidarIgnorados();
     QSet<QString> ignorados() const;
@@ -129,6 +136,11 @@ class Caratulas {
 public:
     static QImage cargar(const Pista &p, int lado = 360);
     static QString miniatura(const Pista &p);
+    static QString carpetaMiniaturas();
+    // Imágenes que puso Lumo: «.elegida» manda sobre las del archivo; «.descargada» solo suple la que falta.
+    static QString propia(const Pista &p);
+    static void olvidar(const QVector<Pista> &album); // la próxima vez se vuelve a buscar
 private:
+    static QString clave(const Pista &p);
     static QByteArray original(const Pista &p);
 };

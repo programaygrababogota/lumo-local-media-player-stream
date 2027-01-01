@@ -79,7 +79,9 @@ void BotonSeccion::paintEvent(QPaintEvent *) {
     const bool sombra = c.lightness() > 150;
     if (sombra) pintarIcono(p, m_icono, q.translated(0, 1), QColor(0, 0, 0, 120));
     pintarIcono(p, m_icono, q, c);
-    QFont f = font(); f.setBold(isChecked()); p.setFont(f);
+    QFont f = font(); f.setBold(isChecked());
+    while (f.pixelSize() > 9 && QFontMetricsF(f).horizontalAdvance(text()) > r.right() - q.right() - 12) f.setPixelSize(f.pixelSize() - 1);
+    p.setFont(f);
     const QRectF t = r.adjusted(37, 0, -4, 0);
     if (sombra) { p.setPen(QColor(0, 0, 0, 130)); p.drawText(t.translated(0, 1), Qt::AlignVCenter | Qt::AlignLeft, text()); }
     p.setPen(c); p.drawText(t, Qt::AlignVCenter | Qt::AlignLeft, text());

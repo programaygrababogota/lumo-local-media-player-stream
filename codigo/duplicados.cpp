@@ -458,3 +458,70 @@ void podarAnalisis(Analisis &a, const QSet<qint64> &borradas, const std::functio
     for (const auto &x : a.canciones) for (const Copia &c : x.copias) for (qint64 id : c.ids) a.ids.insert(id);
     for (const auto &x : a.artistas) for (const Copia &c : x.copias) a.nombresArtistas.insert(c.titulo);
 }
+
+// ---------------------------------------------------------------- música que ya está en el celular
+
+static QString limpiarNombre(const QString &s) {
+    QString r;
+    for (const QChar c : s.trimmed()) r += c.unicode() < 32 || QString("\\/:*?\"<>|").contains(c) ? QChar('_') : c;
+    r = r.left(80);
+    if (!r.isEmpty() && r.back().isHighSurrogate()) r.chop(1);
+    r = r.trimmed();
+    while (r.startsWith('.')) r.remove(0, 1);
+    while (r.endsWith('.') || r.endsWith(' ')) r.chop(1);
+    return r.isEmpty() ? "Sin nombre" : r;
+}
+static QString nombreEnCelular(const Pista &p, const QString &ext) {
+    QString n = p.numero > 0 ? QString("%1 ").arg(p.numero, 2, 10, QChar('0')) : QString();
+    if (p.disco > 1) n = QString("%1-%2").arg(p.disco).arg(n);
+    return limpiarNombre(n + p.titulo) + '.' + ext;
+}
+QString rutaEnCelular(const Pista &p, const QString &ext) { return limpiarNombre(p.albumArtista) + '/' + limpiarNombre(p.album) + '/' + nombreEnCelular(p, ext); }
+
+QVector<qint64> reconocer(const QVector<Pista> &v, const QVector<ArchivoCelular> &l) {
+    struct Dato { QString titulo, artista, album, archivo; };
+    const auto clave = [](const QString &t) { const auto n = analizarNombre(t, false); return n.base + '\x1f' + n.versiones.join('|'); };
+    const auto claveAlbum = [](const QString &t) { return t.isEmpty() || t == "Álbum desconocido" || t == "<unknown>" ? QString() : analizarNombre(t, true).base; };
+    const auto sinExt = [](const QString &f) { const int p = int(f.lastIndexOf('.')); return (p > 0 ? f.left(p) : f).toCaseFolded(); };
+    QVector<Dato> d(l.size());
+    QHash<qint64, QVector<int>> porTamano;
+    QHash<QString, QVector<int>> porTitulo, porArchivo;
+    for (int i = 0; i < l.size(); ++i) {
+        const auto &a = l[i];
+        d[i] = {clave(a.titulo), a.artista.isEmpty() || a.artista == "<unknown>" ? QString() : claveArtista(a.artista), claveAlbum(a.album), sinExt(a.archivo)};
+        if (a.tamano > 0) porTamano[a.tamano] << i;
+        if (!a.titulo.isEmpty()) porTitulo[d[i].titulo] << i;
+        if (!d[i].archivo.isEmpty()) porArchivo[d[i].archivo] << i;
+    }
+    struct Posible { double puntos; qint64 id; int archivo; };
+    QVector<Posible> pos;
+    for (const Pista &p : v) {
+        const QString archivo = sinExt(QFileInfo(p.ruta).fileName()), enCelular = sinExt(nombreEnCelular(p, "x")), titulo = clave(p.titulo);
+        const auto t = porTamano.constFind(p.tamano); const auto n = porTitulo.constFind(titulo);
+        const auto f1 = porArchivo.constFind(archivo), f2 = porArchivo.constFind(enCelular);
+        if (t == porTamano.constEnd() && n == porTitulo.constEnd() && f1 == porArchivo.constEnd() && f2 == porArchivo.constEnd()) continue;
+        QSet<int> cuales;
+        if (t != porTamano.constEnd()) for (int k : *t) cuales.insert(k);
+        if (n != porTitulo.constEnd()) for (int k : *n) cuales.insert(k);
+        for (const auto &f : {f1, f2}) if (f != porArchivo.constEnd()) for (int k : *f) cuales.insert(k);
+        const QString artista = claveArtista(p.artista), artistaAlbum = claveArtista(p.albumArtista), album = claveAlbum(p.album);
+        for (int k : cuales) {
+            const auto &a = l[k]; const auto &x = d[k];
+            const qint64 dif = a.duracionMs > 0 && p.duracionMs > 0 ? std::abs(a.duracionMs - p.duracionMs) : 0;
+            const bool mismoTamano = a.tamano > 0 && a.tamano == p.tamano, mismoArchivo = x.archivo == archivo || x.archivo == enCelular, mismoTitulo = x.titulo == titulo;
+            const bool mismoArtista = !x.artista.isEmpty() && (x.artista == artista || x.artista == artistaAlbum), mismoAlbum = !x.album.isEmpty() && x.album == album;
+            // Copia exacta, o la misma grabación con sus datos; una duración distinta la descarta siempre.
+            const bool es = (mismoTamano && dif <= 3000 && (mismoArchivo || mismoTitulo || a.tamano > 300000))
+                || (mismoTitulo && mismoArtista && (mismoAlbum ? duracionParecida(a.duracionMs, p.duracionMs) : dif <= 2000))
+                || (mismoTitulo && mismoAlbum && dif <= 2000)
+                || (mismoArchivo && archivo.size() > 6 && dif <= 1500 && a.duracionMs > 0 && (x.artista.isEmpty() || mismoArtista));
+            if (!es) continue;
+            pos.append({mismoTamano * 100. + mismoAlbum * 20. + mismoArchivo * 10. + mismoTitulo * 8. + mismoArtista * 5. + (a.numero > 0 && a.numero == p.numero) * 3. - double(dif) / 1000, p.id, k});
+        }
+    }
+    std::sort(pos.begin(), pos.end(), [](const Posible &a, const Posible &b) { return a.puntos != b.puntos ? a.puntos > b.puntos : a.archivo != b.archivo ? a.archivo < b.archivo : a.id < b.id; });
+    QVector<qint64> r(l.size(), 0);
+    QSet<qint64> usadas;
+    for (const auto &x : pos) if (!r[x.archivo] && !usadas.contains(x.id)) { r[x.archivo] = x.id; usadas.insert(x.id); }
+    return r;
+}

@@ -4,16 +4,24 @@ Reproductor de música para Linux con estética de los años 2000, ecualizador, 
 
 ![Lumo con cuatro de sus pieles: visualizaciones, álbumes y ecualizador](capturas/lumo.jpg)
 
+![Artistas en bloques, artistas sugeridos en «En curso» y lo más escuchado](capturas/biblioteca.jpg)
+
 ![Página «Duplicados»: dos copias de un álbum comparadas canción por canción](capturas/duplicados.jpg)
 
 ![Página «Nombres»: artistas con colaboradores separados y un nombre por decidir](capturas/nombres.jpg)
 
 ![Lumo Móvil con las pieles Océano, Obsidiana, Mandarina y Uva](capturas/lumo-movil.jpg)
 
+![Lumo Móvil: canción en curso con volumen, y ecualizador de diez bandas](capturas/lumo-movil-sonido.jpg)
+
 - Cinco pieles, seis visualizaciones animadas y modo compacto.
 - Ecualizador de diez bandas con preajustes y limitador.
 - Salida estéreo, 5.1 y 7.1, con expansión de estéreo a ocho parlantes y prueba de cada uno.
 - Canciones encadenadas sin pausa.
+- Vista en lista o en bloques con carátula, por artista o por álbum.
+- Descarga las carátulas que falten, con los datos de [MusicBrainz](https://musicbrainz.org) y las imágenes de [Cover Art Archive](https://coverartarchive.org).
+- Artistas sugeridos según lo que suena, y una clasificación de lo más escuchado.
+- Copia música al celular por cable o por la red, y reconoce la que ya está allí.
 - Encuentra canciones, álbumes y artistas repetidos, y los compara lado a lado.
 - Corrige los nombres de artistas, álbumes y canciones con [Namizor](https://github.com/programaygrababogota/namizor-name-fix-compacter-for-music), y pasa a los colaboradores a los metadatos.
 - Organiza los archivos en carpetas con [Ganizor](https://github.com/programaygrababogota/music-organizer-ganizor), y puede deshacerlo.
@@ -34,6 +42,22 @@ Si una actualización grande de FFmpeg o de Qt impide abrirlo, ejecuta de nuevo 
 1. En **Ajustes**, agrega tu carpeta de música. Lumo no mueve, cambia ni borra ningún archivo por su cuenta: eso solo pasa cuando lo pides y confirmas en «Borrar del disco», «Duplicados», «Nombres» u «Organizar».
 2. En **Sonido** están el ecualizador, el dispositivo de salida y los canales.
 3. En **Mi celular**, activa «Compartir» y genera un código.
+
+## Vistas y carátulas
+
+Los botones de la esquina superior de **Artistas**, **Álbumes** y **Canciones** cambian entre lista y bloques; el deslizador ajusta el tamaño. En **Canciones** los bloques pueden ser por álbum o por artista. Un artista se ve como una pila con sus álbumes.
+
+**Carátulas…** busca las que faltan. Solo se envían a internet el nombre del artista y el del álbum, o el número de MusicBrainz si el archivo ya lo trae.
+
+- Si la coincidencia no es segura, el álbum se queda sin carátula. Para elegirla a mano: clic derecho sobre el álbum y **Cambiar la carátula…**, donde también puedes usar una imagen tuya o quitar la que puso Lumo.
+- La imagen queda como `cover.jpg` en la carpeta del álbum. Nunca reemplaza una que ya esté ahí. En «Ajustes» puedes pedir que no escriba en tus carpetas, o que busque sola las de los álbumes nuevos.
+- MusicBrainz atiende una consulta por segundo: mil álbumes tardan cerca de media hora. Lo que no aparece no se vuelve a preguntar durante un mes.
+- El celular muestra las mismas carátulas.
+
+## Sugeridos y más escuchados
+
+- **En curso** muestra debajo de la visualización artistas de tu biblioteca que van con lo que suena: los que han grabado juntos, los del mismo género y época, y los que compartes en tus listas. Funciona sin internet. Un clic en la carátula los reproduce; en el nombre, los abre. El botón con la silueta los oculta.
+- **Más escuchados** clasifica artistas y canciones por semana, mes, año o desde siempre. Una canción cuenta cuando suena hasta la mitad, o cuatro minutos si es larga. Las cuentas empiezan con la versión 1.4 y se quedan en tu computador. Lo que oyes en el celular todavía no suma.
 
 ## Borrar canciones
 
@@ -87,6 +111,8 @@ El dispositivo debe tener activo el perfil 7.1 en la configuración de sonido de
 ## Celular
 
 - Instala `lumo-movil.apk` abriendo en el navegador del celular la dirección que muestra la página «Mi celular».
+- Android pregunta si puede leer tu música: con ese permiso, Lumo Móvil reconoce las canciones que ya estaban en el celular y las marca como descargadas, aunque las hayas copiado por cable o estén en otro formato. Así no se bajan dos veces. Para repetir la búsqueda: menú, «Buscar la música que ya está en el celular».
+- La pantalla «En curso» tiene detener, volumen, silencio y el mismo ecualizador de diez bandas del computador, con los mismos preajustes. También hay sonido envolvente para audífonos si el celular lo ofrece. La cola se puede ordenar, vaciar y descargar, y sigue ahí al volver a abrir la aplicación.
 - Si el celular no encuentra el computador, permite el paso en el cortafuegos:
 
       sudo ufw allow 4747/tcp && sudo ufw allow 4748/udp
@@ -97,6 +123,15 @@ El dispositivo debe tener activo el perfil 7.1 en la configuración de sonido de
 - **Ahorro de batería**, en el menú, apaga todas las animaciones: siempre, o solo cuando el celular active su propio ahorro de batería. Lo segundo viene activado.
 - Lo que borres desde Lumo en el computador también se borra de las descargas del celular cuando abres la aplicación y se conecta. Si borraste una copia repetida que tenías en el celular, te ofrece descargar la que conservaste. Se puede desactivar en el menú. Lo que borres por fuera de Lumo, por ejemplo con Dolphin, no se borra del celular.
 - Las descargas quedan en `Music/Lumo/Artista/Álbum`, a la vista de cualquier reproductor.
+
+### Copiar por cable
+
+1. Conecta el celular, desbloquéalo y, en el aviso de USB, elige «Transferir archivos».
+2. En el computador, haz clic derecho sobre canciones, álbumes, artistas o listas y elige **Copiar al celular por cable…**. Para copiarlo todo: «Mi celular», «Copiar toda la música…».
+
+Las canciones quedan en `Music/Lumo/Artista/Álbum`. Las que ya estén no se copian de nuevo, y nunca se reemplaza ni se borra música del celular. Los formatos que Android no lee se convierten. En KDE Plasma usa la conexión que ya abre Dolphin (paquete `kio-extras`); en otros escritorios, la carpeta donde aparezca el celular. Cuando abras Lumo Móvil, reconocerá lo copiado.
+
+Android solo deja borrar lo que tú copiaste si lo confirmas en su propia ventana, así que Lumo Móvil pregunta antes de borrar esas canciones.
 
 ## Atajos
 
@@ -116,6 +151,7 @@ El dispositivo debe tener activo el perfil 7.1 en la configuración de sonido de
     lumo --diagnostico            revisa sonido, decodificadores, biblioteca y red
     lumo --verificar CARPETA      lee completos los archivos e informa los dañados
     lumo --duplicados             muestra lo que parece repetido, sin borrar nada
+    lumo --celulares              muestra los celulares conectados por cable
     lumo --servidor               comparte la música sin abrir la ventana
 
 El registro de errores está en `~/.local/state/lumo/registro.txt`.
@@ -126,6 +162,8 @@ El registro de errores está en `~/.local/state/lumo/registro.txt`.
     ./compilacion/pruebas_nucleo CARPETA_CON_ARCHIVOS_DE_PRUEBA
 
 Cierra cualquier otro programa que esté sonando: las pruebas del motor escuchan la salida de sonido.
+
+Las pruebas de carátulas necesitan el servicio simulado, `python3 pruebas/musicbrainz_falso.py 4900 registro.txt`, con `LUMO_MUSICBRAINZ=http://127.0.0.1:4900/ws/2` y `LUMO_CARATULAS=http://127.0.0.1:4900`. Las de copia por cable usan `servicio_mtp CARPETA`, que imita al de KDE, con `LUMO_MTP=CARPETA`. Sin ellos, esas partes se omiten.
 
 La aplicación de Android se compila con `android/compilar.sh`, que indica lo que necesita. Si no encuentra una llave de firma, crea una nueva en `android/firma.jks`. Una aplicación firmada con otra llave no puede actualizar a la que ya está instalada: hay que desinstalar la anterior primero.
 

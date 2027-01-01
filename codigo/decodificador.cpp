@@ -76,6 +76,10 @@ Decodificador::Decodificador(const QString &ruta, int frec, int canales) : m_rut
     if (!fi.exists()) throw ErrorAudio(textoError(AVERROR(ENOENT)));
     if (fi.isDir()) throw ErrorAudio(textoError(AVERROR(EISDIR)));
     if (fi.size() == 0) throw ErrorAudio("El archivo está vacío");
+    abrir();
+}
+
+void Decodificador::abrir() {
     try {
         m_fmt = avformat_alloc_context();
         m_paq = av_packet_alloc();
@@ -84,7 +88,7 @@ Decodificador::Decodificador(const QString &ruta, int frec, int canales) : m_rut
         m_fmt->interrupt_callback = {&Decodificador::interrumpir, this};
         renovarPlazo();
         // El prefijo «file:» evita que un nombre con dos puntos se tome como dirección de red.
-        const QByteArray r = "file:" + QFile::encodeName(ruta);
+        const QByteArray r = "file:" + QFile::encodeName(m_ruta);
         int e = avformat_open_input(&m_fmt, r.constData(), nullptr, nullptr);
         if (e < 0) throw ErrorAudio(textoError(e));
         renovarPlazo();
@@ -263,7 +267,16 @@ void Decodificador::buscar(qint64 ms) {
     m_recorte = contar ? ms * m_frecSal / 1000 : 0;
     int e = av_seek_frame(m_fmt, m_flujo, contar ? base : t, AVSEEK_FLAG_BACKWARD);
     if (e < 0) e = avformat_seek_file(m_fmt, m_flujo, INT64_MIN, t, INT64_MAX, AVSEEK_FLAG_ANY);
-    if (e < 0) throw ErrorAudio("Este archivo no permite saltar a otra posición");
+    if (e < 0) {
+        // Sin índice, como muchos RealAudio: se abre de nuevo y se lee desde el comienzo hasta el punto pedido.
+        liberar();
+        m_flujo = -1;
+        abrir();
+        m_recorte = ms * m_frecSal / 1000;
+        m_saltarHastaMs = -1;
+        m_finEntrada = m_fin = false; m_seguidos = 0; m_busco = true;
+        return;
+    }
     avcodec_flush_buffers(m_cod);
     swr_free(&m_swr);
     m_finEntrada = m_fin = false;
@@ -358,6 +371,18 @@ Etiquetas Decodificador::leerEtiquetas(const QString &ruta) {
     leer(a.f->metadata);
     leer(a.f->streams[fl]->metadata);
     return t;
+}
+
+QString Decodificador::etiqueta(const QString &ruta, const QStringList &nombres) {
+    Abierto a(ruta);
+    QString r;
+    const auto mirar = [&](AVDictionary *d) {
+        const AVDictionaryEntry *e = nullptr;
+        while (r.isEmpty() && (e = av_dict_get(d, "", e, AV_DICT_IGNORE_SUFFIX))) if (nombres.contains(QString::fromUtf8(e->key).toLower())) r = QString::fromUtf8(e->value).trimmed();
+    };
+    mirar(a.f->metadata);
+    for (unsigned i = 0; i < a.f->nb_streams && r.isEmpty(); ++i) mirar(a.f->streams[i]->metadata);
+    return r;
 }
 
 QByteArray Decodificador::leerCaratula(const QString &ruta) {
