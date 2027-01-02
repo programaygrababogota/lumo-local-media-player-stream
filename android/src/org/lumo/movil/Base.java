@@ -68,20 +68,26 @@ public class Base extends SQLiteOpenHelper {
         Integer n = porGrupo.get(artista + "\n" + album); return n == null ? 0 : n;
     }
     private Map<String, Integer> porGrupo; // se rehace cuando algo cambia
+    private volatile long version;
+    long version() { return version; }
+    private void cambio() { porGrupo = null; version++; }
+    /** Las que trajo la sincronización y siguen aquí. */
+    synchronized List<Cancion> sincronizadas() { List<Cancion> l = new ArrayList<>(); for (Descarga d : todas()) if (d.estado == LISTA && d.c.sincronizada && !d.c.externa) l.add(d.c); return l; }
+    synchronized long peso() { long n = 0; for (Descarga d : todas()) if (d.estado == LISTA && !d.c.externa) n += d.c.tamano; return n; }
     private void guardar(SQLiteDatabase d, Cancion c, int estado, String error, long orden) {
         ContentValues v = new ContentValues();
         v.put("id", c.id); v.put("datos", c.json().toString()); v.put("estado", estado); v.put("error", error); v.put("artista", c.albumArtista); v.put("album", c.album); v.put("orden", orden);
         d.insertWithOnConflict("descargas", null, v, SQLiteDatabase.CONFLICT_REPLACE);
-        estados.put(c.id, estado); porGrupo = null;
+        estados.put(c.id, estado); cambio();
     }
     synchronized void cambiar(Cancion c, int estado, String error) {
         ContentValues v = new ContentValues(); v.put("estado", estado); v.put("error", error); v.put("datos", c.json().toString());
-        if (getWritableDatabase().update("descargas", v, "id=" + c.id, null) > 0) { estados.put(c.id, estado); porGrupo = null; }
+        if (getWritableDatabase().update("descargas", v, "id=" + c.id, null) > 0) { estados.put(c.id, estado); cambio(); }
     }
-    synchronized void quitar(long id) { getWritableDatabase().delete("descargas", "id=" + id, null); estados.remove(id); porGrupo = null; }
+    synchronized void quitar(long id) { getWritableDatabase().delete("descargas", "id=" + id, null); estados.remove(id); cambio(); }
     synchronized void quitarPendientes() { getWritableDatabase().delete("descargas", "estado IN(" + PENDIENTE + "," + FALLIDA + ")", null); java.util.Iterator<Integer> i = estados.values().iterator(); while (i.hasNext()) { int e = i.next(); if (e == PENDIENTE || e == FALLIDA) i.remove(); } }
     synchronized void reintentar() { getWritableDatabase().execSQL("UPDATE descargas SET estado=" + PENDIENTE + ",error=NULL WHERE estado=" + FALLIDA); for (Map.Entry<Long, Integer> e : estados.entrySet()) if (e.getValue() == FALLIDA) e.setValue(PENDIENTE); }
-    synchronized void vaciar() { getWritableDatabase().delete("descargas", null, null); estados.clear(); }
+    synchronized void vaciar() { getWritableDatabase().delete("descargas", null, null); estados.clear(); cambio(); }
 
     private static Descarga leer(Cursor q) {
         Descarga d = new Descarga();
@@ -118,7 +124,7 @@ public class Base extends SQLiteOpenHelper {
             }
             d.setTransactionSuccessful();
         } finally { d.endTransaction(); }
-        estados.clear(); porGrupo = null;
+        estados.clear(); cambio();
         try (Cursor q = d.rawQuery("SELECT id,estado FROM descargas", null)) { while (q.moveToNext()) estados.put(q.getLong(0), q.getInt(1)); }
         return r;
     }

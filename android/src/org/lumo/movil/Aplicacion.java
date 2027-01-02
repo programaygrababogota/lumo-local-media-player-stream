@@ -22,9 +22,12 @@ public class Aplicacion extends Application {
     Base base;
     Caratulas caratulas;
     Sonido sonido;
+    Coleccion coleccion;
+    final Seleccion seleccion = new Seleccion();
+    final Enlace enlace = new Enlace(this);
     SharedPreferences ajustes;
     // Un solo observador por pantalla; los servicios avisan por aquí.
-    interface Oyente { void cambioReproduccion(); void cambioDescargas(); void aviso(String t); void cambioCatalogo(); void borrarExternas(java.util.List<Cancion> l); }
+    interface Oyente { void cambioReproduccion(); void cambioDescargas(); void aviso(String t); void cambioCatalogo(); void borrarExternas(java.util.List<Cancion> l); void cambioEnlace(); void cambioColeccion(); void cambioSincronia(); }
     Oyente oyente;
 
     @Override public void onCreate() {
@@ -37,9 +40,11 @@ public class Aplicacion extends Application {
         catch (android.database.sqlite.SQLiteException e) { Errores.anotar("Base de datos dañada: se crea de nuevo", e); deleteDatabase("lumo.db"); base = new Base(this); }
         caratulas = new Caratulas(this);
         sonido = new Sonido(ajustes);
+        coleccion = new Coleccion(this);
+        seleccion.cargar(ajustes.getString("seleccion", ""));
         recuperarCola();
         try {
-            getContentResolver().registerContentObserver(android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, new android.database.ContentObserver(principal) { @Override public void onChange(boolean propio) { principal.removeCallbacks(musicaNueva); principal.postDelayed(musicaNueva, 6000); } });
+            getContentResolver().registerContentObserver(android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, new android.database.ContentObserver(principal) { @Override public void onChange(boolean propio) { coleccion.cambioMedios(); principal.removeCallbacks(musicaNueva); principal.postDelayed(musicaNueva, 6000); } });
         } catch (RuntimeException e) { Errores.anotar("Vigilancia de la música del celular", e); }
         NotificationManager n = getSystemService(NotificationManager.class);
         NotificationChannel r = new NotificationChannel("musica", "Reproducción", NotificationManager.IMPORTANCE_LOW), d = new NotificationChannel("descargas", "Descargas", NotificationManager.IMPORTANCE_LOW);
@@ -49,10 +54,13 @@ public class Aplicacion extends Application {
             // Al cambiar de red (salir de la casa, por ejemplo) se vuelve a elegir la dirección.
             getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback() {
                 @Override public void onAvailable(Network r) { cliente.olvidarConexion(); }
-                @Override public void onLost(Network r) { cliente.olvidarConexion(); }
+                @Override public void onLost(Network r) { cliente.olvidarConexion(); principal.postDelayed(new Runnable() { @Override public void run() { enlace.vigilar(true); } }, 800); }
             });
         } catch (RuntimeException e) { Errores.anotar("Vigilancia de la red", e); }
     }
+    /** ¿Suena sin el computador? */
+    boolean enCelular(Cancion c) { return Coleccion.ajena(c.id) || base.estado(c.id) == Base.LISTA; }
+    void guardarSeleccion() { ajustes.edit().putString("seleccion", seleccion.guardar()).apply(); }
     void guardarPerfil() { ajustes.edit().putString("perfil", cliente.guardar()).apply(); }
     int calidad() { return ajustes.getInt("calidad", AUTOMATICA); }
     boolean liviana() { int q = calidad(); return q == LIVIANA || q == AUTOMATICA && cliente.remota(); }
@@ -110,11 +118,11 @@ public class Aplicacion extends Application {
 
     // ------------------------------------------------------------ música que ya estaba en el celular
 
-    private final Runnable musicaNueva = new Runnable() { @Override public void run() { if (oyente != null && Descargas.actual == 0) buscarLocales(false); } };
+    private final Runnable musicaNueva = new Runnable() { @Override public void run() { if (oyente == null) return; oyente.cambioColeccion(); if (Descargas.actual == 0) buscarLocales(false); } };
     private boolean buscandoLocales;
     /** Reconoce lo copiado por cable o por cualquier otro medio y lo da por descargado. */
     void buscarLocales(final boolean pedida) {
-        if (!cliente.emparejado() || !Locales.permitido(this)) return;
+        if (!enlace.enLinea() || !Locales.permitido(this)) { luego(); return; }
         if (buscandoLocales) { if (pedida) avisar(2, "Ya se está revisando la música del celular"); return; }
         buscandoLocales = true;
         if (pedida) avisar(2, "Revisando la música del celular…");
@@ -125,8 +133,63 @@ public class Aplicacion extends Application {
                 if (r.nuevas > 0) avisar(2, r.nuevas == 1 ? "Una canción ya estaba en este celular: quedó como descargada" : r.nuevas + " canciones ya estaban en este celular: quedaron como descargadas");
                 else if (pedida) avisar(2, r.versionVieja ? "Actualiza Lumo en el computador a la versión 1.4 para reconocer esta música" : r.total > 0 ? "Nada nuevo. Ya se reconocían " + r.total + " canciones copiadas al celular" : "No hay en el celular música que también esté en el computador");
                 if (r.nuevas + r.ausentes > 0) avisar(1, null);
+                luego();
             }
-            @Override public void fallo(Throwable e) { buscandoLocales = false; if (pedida) avisar(2, Errores.explicar(e)); }
+            @Override public void fallo(Throwable e) { buscandoLocales = false; if (pedida) avisar(2, Errores.explicar(e)); luego(); }
+        });
+    }
+
+    // ------------------------------------------------------------ al conectarse
+
+    private Runnable despues; // lo que espera a que se reconozca la música que ya está
+    private void luego() { Runnable r = despues; despues = null; if (r != null) r.run(); }
+    void trasConectar() {
+        despues = new Runnable() { @Override public void run() {
+            if (!enlace.enLinea()) return;
+            if (base.contar(Base.PENDIENTE) > 0) Descargas.iniciar(Aplicacion.this);
+            if (seleccion.cuantos() > 0) sincronizarSeleccion(false);
+        } };
+        ultimaVez = 0; sincronizar(true);
+    }
+
+    // ------------------------------------------------------------ sincronización elegida
+
+    volatile Seleccion.Plan plan; final java.util.Map<String, Long> ejemplos = new java.util.HashMap<>();
+    boolean calculando; private boolean repetir;
+    /** Compara lo elegido con lo que hay. Si es automática y cabe, lo que falta se empieza a bajar. */
+    void sincronizarSeleccion(final boolean soloMirar) {
+        if (!enlace.enLinea()) return;
+        if (calculando) { repetir = true; return; }
+        calculando = true; if (oyente != null) oyente.cambioSincronia();
+        final java.util.List<Seleccion.Elegido> l = seleccion.todos();
+        ejecutar(new Tarea<Seleccion.Plan>() {
+            final java.util.Map<Seleccion.Elegido, java.util.List<Cancion>> pc = new java.util.LinkedHashMap<>();
+            @Override public Seleccion.Plan hacer() throws Exception {
+                for (Seleccion.Elegido e : l) pc.put(e, cliente.canciones(e.filtro()));
+                coleccion.guardarListas(pc);
+                return Seleccion.calcular(pc, new Seleccion.Almacen() { @Override public int estado(long id) { return base.estado(id); } @Override public java.util.List<Cancion> sincronizadas() { return base.sincronizadas(); } }, soloMirar);
+            }
+            @Override public void listo(Seleccion.Plan p) {
+                calculando = false; plan = p;
+                for (java.util.Map.Entry<Seleccion.Elegido, java.util.List<Cancion>> e : pc.entrySet()) if (!e.getValue().isEmpty()) ejemplos.put(e.getKey().clave(), e.getValue().get(0).id);
+                if (repetir) { repetir = false; sincronizarSeleccion(soloMirar); return; }
+                if (!soloMirar && ajustes.getBoolean("sincronizarAlConectar", true) && !p.faltan.isEmpty()) {
+                    long libre = libre();
+                    if (cliente.remota()) avisar(2, "Hay " + Fonoteca.cuantas(p.faltan.size()) + " por sincronizar. Estás fuera de la casa: empieza cuando quieras en «Sincronizar»");
+                    else if (p.peso > libre - 200L * 1024 * 1024) avisar(2, "No hay espacio para sincronizar lo que falta");
+                    else bajar(p.faltan, "Sincronizando " + Fonoteca.cuantas(p.faltan.size()));
+                }
+                if (oyente != null) oyente.cambioSincronia();
+            }
+            @Override public void fallo(Throwable e) { calculando = false; repetir = false; if (soloMirar) avisar(2, Errores.explicar(e)); if (oyente != null) oyente.cambioSincronia(); if (e instanceof ErrorRed && ((ErrorRed) e).codigo == 0) enlace.vigilar(true); }
+        });
+    }
+    static long libre() { return new android.os.StatFs(android.os.Environment.getExternalStorageDirectory().getPath()).getAvailableBytes(); }
+    void bajar(final java.util.List<Cancion> l, final String aviso) {
+        ejecutar(new Tarea<Integer>() {
+            @Override public Integer hacer() { return base.encolar(l); }
+            @Override public void listo(Integer n) { if (n == 0) return; if (aviso != null) avisar(2, aviso); Descargas.iniciar(Aplicacion.this); avisar(1, null); }
+            @Override public void fallo(Throwable e) { avisar(2, Errores.explicar(e)); }
         });
     }
 
@@ -145,11 +208,11 @@ public class Aplicacion extends Application {
     /** Borra de este celular lo que se borró en el computador. Solo desde el hilo principal. */
     void sincronizar(boolean ya) {
         long t = android.os.SystemClock.elapsedRealtime();
-        if (sincronizando || !cliente.emparejado() || !ajustes.getBoolean("borrarConPc", true) || !ya && ultimaVez != 0 && t - ultimaVez < (enAhorro() ? 300000 : 50000)) return;
+        if (sincronizando || !enlace.enLinea() || !ya && ultimaVez != 0 && t - ultimaVez < (enAhorro() ? 300000 : 50000)) return;
         sincronizando = true; ultimaVez = t;
         final Cancion suena = Reproductor.actual();
         final long sonando = suena != null && (Reproductor.suena() || Reproductor.posicion() > 0) ? suena.id : 0;
-        final boolean[] otra = new boolean[1];
+        final boolean[] otra = new boolean[1]; final boolean aplica = ajustes.getBoolean("borrarConPc", true);
         ejecutar(new Tarea<Sincronia.Resultado>() {
             @Override public Sincronia.Resultado hacer() throws Exception {
                 Sincronia.Resultado r = new Sincronia.Resultado();
@@ -159,10 +222,11 @@ public class Aplicacion extends Application {
                     String esta = o == null ? "" : o.optString("biblioteca");
                     if (esta.isEmpty()) return r;
                     if (!conocida.isEmpty() && !conocida.equals(esta)) { // otro computador, o una biblioteca nueva
-                        caratulas.mudar(base.desligar()); otra[0] = true; conocida = ""; r = new Sincronia.Resultado();
+                        caratulas.mudar(base.desligar()); coleccion.olvidarListas(); otra[0] = true; conocida = ""; r = new Sincronia.Resultado();
                         ajustes.edit().putString("biblioteca", esta).putLong("borradasHasta", 0).apply();
                         if (desde != 0) { desde = 0; continue; }
                     }
+                    if (!aplica) { ajustes.edit().putString("biblioteca", esta).apply(); return r; }
                     Sincronia.aplicar(o.optJSONArray("borradas"), conocida.equals(esta), new Sincronia.Almacen() {
                         @Override public Cancion guardada(long id) { return base.guardada(id); }
                         @Override public boolean descargada(long id) { return base.estado(id) == Base.LISTA; }
@@ -176,7 +240,7 @@ public class Aplicacion extends Application {
             }
             @Override public void listo(Sincronia.Resultado r) {
                 sincronizando = false; aplazada = r.aplazada;
-                if (otra[0]) Reproductor.vaciar();
+                if (otra[0]) { Reproductor.vaciar(); seleccion.quitarListas(); guardarSeleccion(); plan = null; ejemplos.clear(); }
                 if (!r.cambios.isEmpty()) Reproductor.sustituir(r.cambios);
                 reemplazos.addAll(r.reemplazos);
                 if (!r.externas.isEmpty() && oyente != null) oyente.borrarExternas(r.externas);
@@ -184,7 +248,7 @@ public class Aplicacion extends Application {
                 if (r.borradas > 0) avisar(2, r.borradas == 1 ? "Se borró de este celular una canción que borraste en el computador" : "Se borraron de este celular " + r.borradas + " canciones que borraste en el computador");
                 if (oyente != null && (otra[0] || !r.cambios.isEmpty())) oyente.cambioCatalogo();
             }
-            @Override public void fallo(Throwable e) { sincronizando = false; } // sin conexión: se intentará la próxima vez
+            @Override public void fallo(Throwable e) { sincronizando = false; luego(); } // sin conexión: se intentará la próxima vez
         });
     }
 
@@ -209,7 +273,7 @@ public class Aplicacion extends Application {
         principal.post(new Runnable() { @Override public void run() {
             Oyente o = oyente;
             if (o == null) return;
-            if (que == 0) o.cambioReproduccion(); else if (que == 1) o.cambioDescargas(); else o.aviso(texto);
+            if (que == 0) o.cambioReproduccion(); else if (que == 1) o.cambioDescargas(); else if (que == 3) o.cambioEnlace(); else o.aviso(texto);
         } });
     }
 }

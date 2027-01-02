@@ -294,7 +294,7 @@ private:
     QPushButton *m_emp;
     QWidget *m_disp;
     void cable(bool copiando);
-    QLabel *m_cable;
+    QLabel *m_cable, *m_usb;
     QProgressBar *m_barra;
     QPushButton *m_todo, *m_alto;
     bool m_vivo = false;

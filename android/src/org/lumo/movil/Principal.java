@@ -11,8 +11,6 @@ import android.graphics.Bitmap;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
-import android.os.StatFs;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -41,19 +39,25 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 public class Principal extends Activity implements Aplicacion.Oyente {
-    private static final int ARTISTAS = 0, ALBUMES = 1, CANCIONES = 2, LISTAS = 3, DESCARGAS = 4, ARTISTA = 5, ALBUM = 6, LISTA = 7, COLA = 8;
-    private static final String[] PESTANAS = {"Artistas", "Álbumes", "Canciones", "Listas", "Descargas"};
+    private static final int ARTISTAS = 0, ALBUMES = 1, CANCIONES = 2, LISTAS = 3, DESCARGAS = 4, ARTISTA = 5, ALBUM = 6, LISTA = 7, COLA = 8, SINCRONIZAR = 9;
+    private static final String[] PESTANAS = {"Artistas", "Álbumes", "Canciones", "Listas", "Descargas", "", "", "", "", "Sincronizar"};
+    private static final int[] ORDEN = {SINCRONIZAR, ARTISTAS, ALBUMES, CANCIONES, LISTAS, DESCARGAS};
+    private static boolean dentro(int tipo) { return tipo >= ARTISTA && tipo <= COLA; }
 
     /** Cada pantalla visitada recuerda sus datos para poder volver. */
     private static class Pantalla {
         int tipo; String titulo = "", artista = "", buscar = ""; long id, ejemplo;
         final List<Object> filas = new ArrayList<>(); // Fila o Cancion
         int total = -1, y; boolean cargando; String error;
-        Pantalla(int t) { tipo = t; }
+        final boolean local; // de este celular, o del computador
+        Pantalla(int t) { tipo = t; local = !Aplicacion.yo.enlace.enLinea(); }
     }
-    private static class Fila { String nombre, detalle; int cantidad, tipo; long id, ejemplo; }
+    private static class Fila {
+        String nombre, detalle; int cantidad, tipo; long id, ejemplo;
+        Seleccion.Elegido elegido() { return new Seleccion.Elegido(tipo == ARTISTAS ? Seleccion.ARTISTA : tipo == ALBUMES ? Seleccion.ALBUM : Seleccion.LISTA, nombre, tipo == ALBUMES ? detalle : "", id); }
+    }
 
-    private final Aplicacion app = Aplicacion.yo;
+    final Aplicacion app = Aplicacion.yo;
     private final ArrayList<Pantalla> pila = new ArrayList<>();
     private LinearLayout raiz, cabecera, pestanas, mini;
     private FrameLayout centro;
@@ -76,18 +80,24 @@ public class Principal extends Activity implements Aplicacion.Oyente {
     private ListView lista;
     private LinearLayout acciones;
     private View completo, mesa;
+    private Ajustes ajustes;
+    private LinearLayout franja;
+    private Vidrio.Luz luz;
+    private TextView estadoA, estadoB, nota;
+    private Button bConectar;
+    private boolean eligiendo; // se está eligiendo qué sincronizar
     private Vidrio.Boton bMudo;
     private Mesa.Volumen volumen;
     private android.media.AudioManager audio;
     private final ArrayList<Cancion> externas = new ArrayList<>(); // esperan el permiso de Android para borrarse
     private Adaptador adaptador;
-    private float d;
+    float d;
     private boolean visible;
     private long caraDe = -1;
-    private final Runnable latido = new Runnable() { @Override public void run() { if (!visible) return; tiempo(); app.sincronizar(false); app.principal.postDelayed(this, app.enAhorro() ? 1000 : 500); } };
+    private final Runnable latido = new Runnable() { @Override public void run() { if (!visible) return; tiempo(); app.enlace.vigilar(false); app.sincronizar(false); app.principal.postDelayed(this, app.enAhorro() ? 1000 : 500); } };
     private final Runnable busqueda = new Runnable() { @Override public void run() { Pantalla p = ver(); String t = buscar.getText().toString().trim(); if (!t.equals(p.buscar)) { p.buscar = t; recargar(); } } };
 
-    private int px(float v) { return Math.round(v * d); }
+    int px(float v) { return Math.round(v * d); }
 
     // ------------------------------------------------------------ construcción
 
@@ -96,28 +106,53 @@ public class Principal extends Activity implements Aplicacion.Oyente {
         d = getResources().getDisplayMetrics().density;
         Tono.t = Tono.TODOS[Math.max(0, Math.min(Tono.TODOS.length - 1, app.ajustes.getInt("piel", 0)))];
         audio = getSystemService(android.media.AudioManager.class); setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
-        if (pila.isEmpty()) pila.add(new Pantalla(app.cliente.emparejado() ? ARTISTAS : DESCARGAS));
+        if (pila.isEmpty()) pila.add(new Pantalla(ARTISTAS));
         construir();
         if (Errores.huboCierre()) new AlertDialog.Builder(this).setTitle("Lumo se cerró de forma inesperada").setMessage("El detalle quedó guardado en este celular. ¿Quieres verlo?").setPositiveButton("Ver", new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface x, int i) { verRegistro(); } }).setNegativeButton("Ahora no", null).show();
-        else if (!app.cliente.emparejado()) emparejar();
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED && !app.ajustes.getBoolean("pidio", false)) { app.ajustes.edit().putBoolean("pidio", true).apply(); requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1); }
     }
     @Override protected void onStart() {
         super.onStart(); visible = true; app.oyente = this;
         energia = new android.content.BroadcastReceiver() { @Override public void onReceive(android.content.Context c, Intent i) { aplicarAhorro(); } };
+        enchufe = new android.content.BroadcastReceiver() { @Override public void onReceive(android.content.Context c, Intent i) { alEnchufar(i.getBooleanExtra("connected", false)); } };
+        android.content.IntentFilter fu = new android.content.IntentFilter("android.hardware.usb.action.USB_STATE");
+        try { if (Build.VERSION.SDK_INT >= 33) registerReceiver(enchufe, fu, RECEIVER_EXPORTED); else registerReceiver(enchufe, fu); } catch (RuntimeException e) { Errores.anotar("Aviso del cable", e); enchufe = null; }
+        app.principal.removeCallbacks(alejarse);
+        if (app.ajustes.getBoolean("conectarSolo", false) && !app.enlace.manual) app.enlace.conectar(false, true, null);
         registerReceiver(energia, new android.content.IntentFilter(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED));
         Vidrio.quieto = app.enAhorro();
-        app.sincronizar(true); ofrecerReemplazos(); ofrecerLocales();
+        app.sincronizar(true); ofrecerReemplazos(); ofrecerLocales(); if (ver().local == app.enlace.enLinea()) cambioEnlace(); else { verEstado(); cambioColeccion(); }
         cambioReproduccion(); adaptador.notifyDataSetChanged(); app.principal.post(latido); if (completo != null) mostrarVisual(false);
     }
-    @Override protected void onStop() { visible = false; if (energia != null) { unregisterReceiver(energia); energia = null; } if (miniVisual != null) miniVisual.setSuena(false); if (app.oyente == this) app.oyente = null; app.principal.removeCallbacks(latido); if (visual != null) visual.setSuena(false); analizador.cerrar(); super.onStop(); }
+    @Override protected void onStop() { visible = false; if (energia != null) { unregisterReceiver(energia); energia = null; } if (enchufe != null) { unregisterReceiver(enchufe); enchufe = null; } app.principal.removeCallbacks(porCable); app.principal.postDelayed(alejarse, 5 * 60000); if (miniVisual != null) miniVisual.setSuena(false); if (app.oyente == this) app.oyente = null; app.principal.removeCallbacks(latido); if (visual != null) visual.setSuena(false); analizador.cerrar(); super.onStop(); }
 
-    private TextView texto(String s, float tam, int color, boolean negrita) {
+    private android.content.BroadcastReceiver enchufe;
+    /** Con la aplicación guardada y sin nada en marcha no hace falta seguir conectado. */
+    private static final Runnable alejarse = new Runnable() { @Override public void run() {
+        Aplicacion a = Aplicacion.yo; Cancion c = Reproductor.actual();
+        if (a.oyente != null || !a.enlace.enLinea()) return;
+        if (Descargas.actual != 0 || Reproductor.suena() && c != null && !a.enCelular(c)) { a.principal.postDelayed(this, 5 * 60000); return; }
+        a.enlace.desconectar(null);
+    } };
+    // ---- el cable
+    private int intentosCable;
+    private final Runnable porCable = new Runnable() { @Override public void run() {
+        if (!visible || app.enlace.estado() != Enlace.SIN || app.enlace.manual || !app.ajustes.getBoolean("conectarCable", true) || !app.cliente.emparejado()) return;
+        app.enlace.conectar(true, true, null);
+        if (++intentosCable < 8) app.principal.postDelayed(this, 4000); // el computador tarda unos segundos en abrir el camino
+    } };
+    private void alEnchufar(boolean si) {
+        app.principal.removeCallbacks(porCable);
+        if (!si) { app.enlace.manual = false; if (app.enlace.enLinea() && "por cable".equals(app.enlace.via())) app.enlace.vigilar(true); return; }
+        intentosCable = 0; app.principal.postDelayed(porCable, 800);
+    }
+
+    TextView texto(String s, float tam, int color, boolean negrita) {
         TextView t = new TextView(this); t.setText(s); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, tam); t.setTextColor(color); if (negrita) t.setTypeface(Typeface.DEFAULT_BOLD); return t;
     }
-    private TextView unaLinea(float tam, int color, boolean negrita) { TextView t = texto("", tam, color, negrita); t.setSingleLine(true); t.setEllipsize(TextUtils.TruncateAt.END); return t; }
-    private LinearLayout caja(boolean vertical) { LinearLayout l = new LinearLayout(this); l.setOrientation(vertical ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL); if (!vertical) l.setGravity(Gravity.CENTER_VERTICAL); return l; }
-    private Button boton(String s, View.OnClickListener c) {
+    TextView unaLinea(float tam, int color, boolean negrita) { TextView t = texto("", tam, color, negrita); t.setSingleLine(true); t.setEllipsize(TextUtils.TruncateAt.END); return t; }
+    LinearLayout caja(boolean vertical) { LinearLayout l = new LinearLayout(this); l.setOrientation(vertical ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL); if (!vertical) l.setGravity(Gravity.CENTER_VERTICAL); return l; }
+    Button boton(String s, View.OnClickListener c) {
         Button b = new Button(this); b.setText(s); b.setAllCaps(false); b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13); b.setTextColor(0xffffffff); b.setMinHeight(px(40)); b.setMinimumHeight(px(40)); b.setMinWidth(0); b.setMinimumWidth(0); b.setPadding(px(16), 0, px(16), 0); b.setStateListAnimator(null);
         b.setBackground(new Vidrio.Pildora(Tono.t.acento, d)); b.setOnClickListener(c); return b;
     }
@@ -127,38 +162,51 @@ public class Principal extends Activity implements Aplicacion.Oyente {
         boolean claro = t.claro();
         getWindow().setStatusBarColor(t.alto); getWindow().setNavigationBarColor(t.bajo);
         barras = claro ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR : 0; getWindow().getDecorView().setSystemUiVisibility(barras); ampliado = false;
-        completo = null; mesa = null; volumen = null; bMudo = null; visual = null; caraDe = -1; analizador.cerrar();
+        completo = null; mesa = null; final boolean conAjustes = ajustes != null; ajustes = null; volumen = null; bMudo = null; visual = null; caraDe = -1; analizador.cerrar();
         FrameLayout marco = new FrameLayout(this);
         raiz = caja(true); cuerpo = new Vidrio.Cuerpo(d, px(52)); raiz.setBackground(cuerpo);
         raiz.addOnLayoutChangeListener(new View.OnLayoutChangeListener() { @Override public void onLayoutChange(View v, int a, int b, int c, int e, int f, int g, int h, int i) { ubicarCubierta(); } });
         cabecera = caja(false); cabecera.setPadding(px(6), px(4), px(6), px(4));
         atras = new Vidrio.Boton(this, Vidrio.ATRAS, false, "Volver"); atras.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { onBackPressed(); } });
         titulo = unaLinea(19, t.rotulo, true);
-        Vidrio.Boton lupa = new Vidrio.Boton(this, Vidrio.BUSCAR, false, "Buscar"), menu = new Vidrio.Boton(this, Vidrio.MENU, false, "Más opciones");
+        Vidrio.Boton lupa = new Vidrio.Boton(this, Vidrio.BUSCAR, false, "Buscar"), menu = new Vidrio.Boton(this, Vidrio.AJUSTES, false, "Ajustes");
         buscar = new EditText(this); buscar.setHint("Buscar"); buscar.setSingleLine(true); buscar.setTextColor(t.led); buscar.setHintTextColor(Tono.alfa(t.led, 130)); buscar.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15); buscar.setPadding(px(16), px(9), px(16), px(9)); buscar.setBackground(new Vidrio.Fondo(t.ledFondo, t.ledFondo, t.ledFondo, t.borde, px(20), false)); buscar.setVisibility(View.GONE); buscar.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         buscar.addTextChangedListener(new TextWatcher() { @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { } @Override public void onTextChanged(CharSequence s, int a, int b, int c) { } @Override public void afterTextChanged(Editable e) { app.principal.removeCallbacks(busqueda); if (buscar.getVisibility() == View.VISIBLE) app.principal.postDelayed(busqueda, 350); } });
         lupa.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { alternarBusqueda(); } });
-        menu.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { menu(); } });
+        menu.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { verAjustes(true); } });
         cabecera.addView(atras, px(44), px(44)); cabecera.addView(titulo, new LinearLayout.LayoutParams(0, -2, 1)); cabecera.addView(buscar, new LinearLayout.LayoutParams(0, -2, 1)); cabecera.addView(lupa, px(44), px(44)); cabecera.addView(menu, px(44), px(44));
         raiz.addView(cabecera, -1, -2);
 
+        // En qué modo está: una pantalla luminosa con el botón para cambiar
+        franja = caja(false); franja.setBackground(new Vidrio.FondoLed(d)); franja.setPadding(px(10), px(5), px(6), px(6));
+        luz = new Vidrio.Luz(this); franja.addView(luz, px(26), px(36));
+        LinearLayout te = caja(true); te.setPadding(px(6), 0, px(8), 0); estadoA = unaLinea(13, t.led, true); estadoB = unaLinea(11.5f, Tono.alfa(t.led, 190), false); te.addView(estadoA); te.addView(estadoB); franja.addView(te, new LinearLayout.LayoutParams(0, -2, 1));
+        bConectar = boton("", new View.OnClickListener() { @Override public void onClick(View v) { alternarEnlace(); } }); franja.addView(bConectar, -2, px(36)); bConectar.setMinHeight(px(36)); bConectar.setMinimumHeight(px(36));
+        LinearLayout.LayoutParams lf = new LinearLayout.LayoutParams(-1, -2); lf.setMargins(px(8), px(2), px(8), px(6)); raiz.addView(franja, lf);
+
         HorizontalScrollView hs = new HorizontalScrollView(this); hs.setHorizontalScrollBarEnabled(false); pestanas = caja(false); pestanas.setPadding(px(8), px(2), px(8), px(6)); hs.addView(pestanas);
-        for (int i = 0; i < PESTANAS.length; i++) {
+        for (int i : ORDEN) {
             final int k = i;
-            TextView p = texto(PESTANAS[i], 14, t.rotulo, true); p.setPadding(px(15), px(9), px(15), px(9)); p.setGravity(Gravity.CENTER); p.setClickable(true); p.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { pestana(k); } });
+            TextView p = texto(PESTANAS[i], 14, t.rotulo, true); p.setPadding(px(15), px(9), px(15), px(9)); p.setGravity(Gravity.CENTER); p.setClickable(true); p.setVisibility(View.GONE); p.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { pestana(k); } });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2); lp.rightMargin = px(4); pestanas.addView(p, lp);
         }
         raiz.addView(hs, -1, -2);
 
         LinearLayout panel = caja(true); panel.setBackground(new Vidrio.Hueco(d)); panel.setPadding(px(4), px(t.silueta == 0 ? 5 : 9), px(4), px(4));
-        acciones = caja(false); acciones.setPadding(px(10), px(6), px(10), px(8)); panel.addView(acciones, -1, -2);
+        nota = texto("", 13, t.tenue, false); nota.setPadding(px(12), px(8), px(12), 0); nota.setVisibility(View.GONE); panel.addView(nota, -1, -2);
+        HorizontalScrollView ha = new HorizontalScrollView(this); ha.setHorizontalScrollBarEnabled(false); acciones = caja(false); acciones.setPadding(px(10), px(6), px(10), px(8)); ha.addView(acciones); panel.addView(ha, -1, -2);
         centro = new FrameLayout(this);
         lista = new ListView(this); lista.setDivider(null); lista.setCacheColorHint(0); lista.setVerticalScrollBarEnabled(true); lista.setClipToPadding(false); lista.setPadding(0, 0, 0, px(8)); adaptador = new Adaptador(); lista.setAdapter(adaptador);
         lista.setOnItemClickListener(new AdapterView.OnItemClickListener() { @Override public void onItemClick(AdapterView<?> a, View v, int i, long id) { tocar(i); } });
         lista.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() { @Override public boolean onItemLongClick(AdapterView<?> a, View v, int i, long id) { return opciones(i); } });
         lista.setOnScrollListener(new AbsListView.OnScrollListener() { @Override public void onScrollStateChanged(AbsListView l, int e) { } @Override public void onScroll(AbsListView l, int p, int n, int total) { if (total > 0 && p + n >= total - 20) cargar(); } });
         vacio = texto("", 15, t.tenue, false); vacio.setGravity(Gravity.CENTER); vacio.setPadding(px(32), px(24), px(32), px(24));
-        vacio.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { if (ver().error != null) { app.cliente.olvidarConexion(); recargar(); } else if (!app.cliente.emparejado()) emparejar(); } });
+        vacio.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
+            Pantalla p = ver();
+            if (p.error != null) { if (!p.local) app.enlace.vigilar(true); recargar(); }
+            else if (p.tipo == SINCRONIZAR) elegir(true);
+            else if (p.local && !p.cargando && p.buscar.isEmpty() && !dentro(p.tipo)) { if (!Locales.permitido(Principal.this)) pedirLocales(); else alternarEnlace(); }
+        } });
         centro.addView(lista, -1, -1); centro.addView(vacio, new FrameLayout.LayoutParams(-1, -1)); panel.addView(centro, new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 0, 1); lp.setMargins(px(6), 0, px(6), px(6)); raiz.addView(panel, lp);
 
@@ -175,7 +223,8 @@ public class Principal extends Activity implements Aplicacion.Oyente {
         marco.addView(raiz, -1, -1);
         globo = new Globo(this); FrameLayout.LayoutParams lg = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL); lg.setMargins(px(24), 0, px(24), px(112)); marco.addView(globo, lg);
         setContentView(marco);
-        mostrar();
+        mostrar(); verEstado();
+        if (conAjustes) verAjustes(false);
     }
 
     /** La cubierta de abajo sube en curva alrededor del botón de reproducir, como en el computador. */
@@ -191,21 +240,26 @@ public class Principal extends Activity implements Aplicacion.Oyente {
     // ------------------------------------------------------------ navegación
 
     private Pantalla ver() { return pila.get(pila.size() - 1); }
-    private void pestana(int i) { app.principal.removeCallbacks(busqueda); pila.clear(); boolean d = ver1 <= i; ver1 = i; pila.add(new Pantalla(i)); buscar.setText(""); buscar.setVisibility(View.GONE); mostrar(); animarEntrada(d); }
+    private void pestana(int i) { app.principal.removeCallbacks(busqueda); pila.clear(); boolean d = lugar(ver1) <= lugar(i); ver1 = i; pila.add(new Pantalla(i)); buscar.setText(""); buscar.setVisibility(View.GONE); mostrar(); animarEntrada(d); }
     private int ver1;
+    private static int lugar(int tipo) { for (int i = 0; i < ORDEN.length; i++) if (ORDEN[i] == tipo) return i; return 0; }
+    /** Qué secciones hay en cada modo. */
+    private boolean hay(int tipo) { return tipo <= LISTAS && (!eligiendo || tipo != CANCIONES) || !eligiendo && (tipo == SINCRONIZAR && app.enlace.enLinea() || tipo == DESCARGAS && (app.enlace.enLinea() || app.base.contar(Base.PENDIENTE) + app.base.contar(Base.FALLIDA) + app.base.contar(Base.BAJANDO) > 0)); }
     private void entrar(Pantalla p) { ver().y = lista.getFirstVisiblePosition(); esconderTeclado(); pila.add(p); mostrar(); animarEntrada(true); }
     @Override public void onBackPressed() {
         if (mesa != null) { cerrarMesa(); return; }
+        if (ajustes != null) { cerrarAjustes(); return; }
         if (ampliado) { ampliar(false); return; }
         if (completo != null) { cerrarCompleto(); return; }
         if (buscar.getVisibility() == View.VISIBLE && pila.size() == 1) { alternarBusqueda(); return; }
         if (pila.size() > 1) { pila.remove(pila.size() - 1); mostrar(); animarEntrada(false); return; }
-        if (ver().tipo != ARTISTAS && app.cliente.emparejado()) { pestana(ARTISTAS); return; }
+        if (eligiendo) { elegir(false); return; }
+        if (ver().tipo != ARTISTAS) { pestana(ARTISTAS); return; }
         moveTaskToBack(true);
     }
     private void alternarBusqueda() {
         boolean abrir = buscar.getVisibility() != View.VISIBLE;
-        if (abrir && (ver().tipo > CANCIONES)) pestana(CANCIONES);
+        if (abrir && (ver().tipo > (eligiendo ? LISTAS : CANCIONES))) pestana(eligiendo ? ARTISTAS : CANCIONES);
         buscar.setVisibility(abrir ? View.VISIBLE : View.GONE); titulo.setVisibility(abrir ? View.GONE : View.VISIBLE);
         if (abrir) { buscar.requestFocus(); getSystemService(InputMethodManager.class).showSoftInput(buscar, 0); }
         else { esconderTeclado(); buscar.setText(""); if (!ver().buscar.isEmpty()) { ver().buscar = ""; recargar(); } }
@@ -215,12 +269,15 @@ public class Principal extends Activity implements Aplicacion.Oyente {
     private void mostrar() {
         final Pantalla p = ver();
         Tono t = Tono.t;
-        boolean dentro = p.tipo > DESCARGAS, busca = buscar.getVisibility() == View.VISIBLE && !dentro;
-        atras.setVisibility(dentro ? View.VISIBLE : View.GONE);
-        titulo.setPadding(dentro ? 0 : px(10), 0, 0, 0); titulo.setText(dentro ? p.titulo : "Lumo Móvil"); titulo.setVisibility(busca ? View.GONE : View.VISIBLE); if (dentro) buscar.setVisibility(View.GONE);
+        boolean dentro = dentro(p.tipo), busca = buscar.getVisibility() == View.VISIBLE && !dentro;
+        atras.setVisibility(dentro || eligiendo ? View.VISIBLE : View.GONE); franja.setVisibility(dentro || eligiendo ? View.GONE : View.VISIBLE);
+        titulo.setPadding(dentro || eligiendo ? 0 : px(10), 0, 0, 0); titulo.setText(dentro ? p.titulo : eligiendo ? "Elige qué sincronizar" : "Lumo Móvil"); titulo.setVisibility(busca ? View.GONE : View.VISIBLE); if (dentro) buscar.setVisibility(View.GONE);
         ((View) pestanas.getParent()).setVisibility(dentro ? View.GONE : View.VISIBLE);
-        for (int i = 0; i < pestanas.getChildCount(); i++) { TextView x = (TextView) pestanas.getChildAt(i); boolean a = i == p.tipo; x.setBackground(a ? new Vidrio.Pildora(t.acento, d) : null); x.setPadding(px(15), px(9), px(15), px(9)); x.setTextColor(a ? 0xffffffff : t.rotulo); }
-        if (p.tipo == DESCARGAS || p.tipo == COLA) { p.total = -1; p.filas.clear(); }
+        for (int i = 0; i < pestanas.getChildCount(); i++) { TextView x = (TextView) pestanas.getChildAt(i); boolean a = ORDEN[i] == p.tipo; x.setVisibility(hay(ORDEN[i]) ? View.VISIBLE : View.GONE); x.setBackground(a ? new Vidrio.Pildora(t.acento, d) : null); x.setPadding(px(15), px(9), px(15), px(9)); x.setTextColor(a ? 0xffffffff : t.rotulo); }
+        pestanas.post(new Runnable() { @Override public void run() { // la sección abierta siempre a la vista
+            for (int i = 0; i < ORDEN.length; i++) if (ORDEN[i] == ver().tipo) { View x = pestanas.getChildAt(i), h = (View) pestanas.getParent(); int a = x.getLeft() - px(40), b = x.getRight() + px(40) - h.getWidth(); if (h.getScrollX() > a) h.scrollTo(Math.max(0, a), 0); else if (h.getScrollX() < b) h.scrollTo(b, 0); }
+        } });
+        if (p.tipo == DESCARGAS || p.tipo == COLA || p.tipo == SINCRONIZAR) { p.total = -1; p.filas.clear(); }
         adaptador.notifyDataSetChanged();
         lista.setSelection(p.y);
         botones(p);
@@ -234,29 +291,47 @@ public class Principal extends Activity implements Aplicacion.Oyente {
         String s = null;
         if (p.filas.isEmpty()) {
             if (p.error != null) s = p.error + "\n\nToca para volver a intentarlo";
-            else if (p.tipo == DESCARGAS) s = "Aquí quedan las canciones que descargues. Suenan sin conexión.\n\nToca la flecha junto a una canción, un álbum o un artista." + (app.cliente.emparejado() ? "" : "\n\nToca aquí para emparejar tu computador");
-            else if (!app.cliente.emparejado()) s = "Toca para emparejar tu computador";
-            else if (p.cargando || p.total < 0) s = "Cargando…";
-            else s = p.buscar.isEmpty() ? p.tipo == LISTAS ? "No has creado listas en el computador" : "No hay nada aquí todavía" : "Nada coincide con «" + p.buscar + "»";
+            else if (p.cargando || p.total < 0) s = p.tipo == SINCRONIZAR ? "" : "Cargando…";
+            else if (p.tipo == DESCARGAS) s = "Aquí aparece lo que descargues. Después suena sin conexión.\n\nToca la flecha junto a una canción, un álbum o un artista.";
+            else if (p.tipo == SINCRONIZAR) s = "Elige artistas, álbumes o listas de tu computador y Lumo los mantendrá al día en este celular cada vez que te conectes.\n\nToca aquí para elegir";
+            else if (!p.buscar.isEmpty()) s = "Nada coincide con «" + p.buscar + "»";
+            else if (!p.local) s = p.tipo == LISTAS ? "No has creado listas en el computador" : "No hay nada aquí todavía";
+            else if (!Locales.permitido(this)) s = "Lumo Móvil puede tocar la música que ya tienes en este celular.\n\nToca aquí para darle permiso";
+            else s = p.tipo == LISTAS ? "Aquí quedan las listas que sincronices con tu computador.\n\nToca para conectarte" : "Todavía no hay música en este celular.\n\nToca para conectarte a tu computador y traerla";
         }
         vacio.setVisibility(s == null ? View.GONE : View.VISIBLE); if (s != null) vacio.setText(s);
     }
 
     private void botones(final Pantalla p) {
         acciones.removeAllViews();
+        final String no = notaDe(p); nota.setVisibility(no == null ? View.GONE : View.VISIBLE); if (no != null) nota.setText(no);
         LinearLayout.LayoutParams m = new LinearLayout.LayoutParams(-2, px(40)); m.rightMargin = px(8);
-        if (p.tipo == ARTISTA || p.tipo == ALBUM || p.tipo == LISTA) {
+        if (eligiendo) {
+            final int n = app.seleccion.cuantos();
+            acciones.addView(boton(n == 0 ? "Listo" : "Listo · " + n + (n == 1 ? " elegido" : " elegidos"), new View.OnClickListener() { @Override public void onClick(View v) { elegir(false); } }), m);
+        } else if (p.tipo == SINCRONIZAR) {
+            final Seleccion.Plan pl = app.plan;
+            if (app.seleccion.cuantos() > 0) {
+                if (app.calculando) acciones.addView(boton("Revisando…", null), m);
+                else if (pl != null && porBajar(pl) > 0) acciones.addView(boton("Sincronizar ahora", new View.OnClickListener() { @Override public void onClick(View v) { confirmarDescarga(new ArrayList<>(pl.faltan)); } }), m);
+                else if (pl == null || enMarcha(pl) == 0) acciones.addView(boton("Buscar cambios", new View.OnClickListener() { @Override public void onClick(View v) { app.sincronizarSeleccion(true); } }), m);
+            }
+            acciones.addView(boton(app.seleccion.cuantos() == 0 ? "Elegir…" : "Cambiar…", new View.OnClickListener() { @Override public void onClick(View v) { elegir(true); } }), m);
+            if (!app.calculando && pl != null && !pl.sobran.isEmpty()) acciones.addView(boton("Quitar lo que ya no elegiste…", new View.OnClickListener() { @Override public void onClick(View v) { quitarSobrantes(new ArrayList<>(pl.sobran)); } }), m);
+        } else if (p.tipo == ARTISTA || p.tipo == ALBUM || p.tipo == LISTA) {
             acciones.addView(boton("Reproducir", new View.OnClickListener() { @Override public void onClick(View v) { todas(p, new Con() { @Override public void canciones(List<Cancion> l) { Reproductor.reproducir(Principal.this, l, 0); } }); } }), m);
-            acciones.addView(boton(p.tipo == ARTISTA ? "Descargar todo" : p.tipo == ALBUM ? "Descargar el álbum" : "Descargar la lista", new View.OnClickListener() { @Override public void onClick(View v) { todas(p, new Con() { @Override public void canciones(List<Cancion> l) { confirmarDescarga(l); } }); } }), m);
+            if (!p.local) acciones.addView(boton(p.tipo == ARTISTA ? "Descargar todo" : p.tipo == ALBUM ? "Descargar el álbum" : "Descargar la lista", new View.OnClickListener() { @Override public void onClick(View v) { todas(p, new Con() { @Override public void canciones(List<Cancion> l) { confirmarDescarga(l); } }); } }), m);
+            if (!p.local) { final Seleccion.Elegido e = elegidoDe(p); acciones.addView(boton(app.seleccion.tiene(e) ? "Dejar de sincronizar" : "Mantener sincronizado", new View.OnClickListener() { @Override public void onClick(View v) { alternarSincronia(e); botones(p); } }), m); }
+            if (p.local) acciones.addView(boton("A la cola", new View.OnClickListener() { @Override public void onClick(View v) { todas(p, new Con() { @Override public void canciones(List<Cancion> l) { Reproductor.agregar(l, false); aviso(Fonoteca.cuantas(l.size()) + " a la cola"); } }); } }), m);
         } else if (p.tipo == DESCARGAS) {
             Base b = app.base;
             if (b.contar(Base.LISTA) > 0) acciones.addView(boton("Reproducir todo", new View.OnClickListener() { @Override public void onClick(View v) { List<Cancion> l = new ArrayList<>(); for (Object o : p.filas) if (o instanceof Cancion && app.base.estado(((Cancion) o).id) == Base.LISTA) l.add((Cancion) o); if (!l.isEmpty()) Reproductor.reproducir(Principal.this, l, 0); } }), m);
-            if (b.contar(Base.FALLIDA) > 0 || b.contar(Base.PENDIENTE) > 0 && Descargas.actual == 0) acciones.addView(boton("Continuar", new View.OnClickListener() { @Override public void onClick(View v) { app.base.reintentar(); Descargas.iniciar(Principal.this); } }), m);
+            if (app.enlace.enLinea() && (b.contar(Base.FALLIDA) > 0 || b.contar(Base.PENDIENTE) > 0 && Descargas.actual == 0)) acciones.addView(boton("Continuar", new View.OnClickListener() { @Override public void onClick(View v) { app.base.reintentar(); Descargas.iniciar(Principal.this); } }), m);
             if (b.contar(Base.FALLIDA) + b.contar(Base.PENDIENTE) > 0) acciones.addView(boton("Cancelar pendientes", new View.OnClickListener() { @Override public void onClick(View v) { app.base.quitarPendientes(); cambioDescargas(); } }), m);
         }
         else if (p.tipo == COLA && !Reproductor.cola.isEmpty()) {
             acciones.addView(boton("Vaciar la cola", new View.OnClickListener() { @Override public void onClick(View v) { new AlertDialog.Builder(Principal.this).setTitle("Vaciar la cola").setMessage("La música se detiene. Las canciones no se borran.").setPositiveButton("Vaciar", new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface x, int i) { Reproductor.vaciar(); app.guardarCola(); onBackPressed(); } }).setNegativeButton("Cancelar", null).show(); } }), m);
-            acciones.addView(boton("Descargar la cola", new View.OnClickListener() { @Override public void onClick(View v) { confirmarDescarga(new ArrayList<>(Reproductor.cola)); } }), m);
+            if (app.enlace.enLinea()) acciones.addView(boton("Descargar la cola", new View.OnClickListener() { @Override public void onClick(View v) { confirmarDescarga(new ArrayList<>(Reproductor.cola)); } }), m);
         }
         acciones.setVisibility(acciones.getChildCount() == 0 ? View.GONE : View.VISIBLE);
     }
@@ -284,7 +359,17 @@ public class Principal extends Activity implements Aplicacion.Oyente {
             });
             return;
         }
-        if (p.cargando || p.error != null || p.total >= 0 && p.filas.size() >= p.total || !app.cliente.emparejado()) { estado(p); return; }
+        if (p.tipo == SINCRONIZAR) {
+            if (p.total >= 0) return;
+            p.filas.clear(); Seleccion.Plan pl = app.plan;
+            for (Seleccion.Elegido e : app.seleccion.todos()) {
+                Fila f = new Fila(); f.tipo = e.tipo.equals(Seleccion.ARTISTA) ? ARTISTAS : e.tipo.equals(Seleccion.ALBUM) ? ALBUMES : LISTAS; f.nombre = e.nombre; f.id = e.id; f.detalle = f.tipo == ALBUMES ? e.artista : "";
+                Long ej = app.ejemplos.get(e.clave()); f.ejemplo = ej == null ? 0 : ej; p.filas.add(f);
+            }
+            p.total = p.filas.size(); adaptador.notifyDataSetChanged(); estado(p); return;
+        }
+        if (p.local) { cargarLocal(p); return; }
+        if (p.cargando || p.error != null || p.total >= 0 && p.filas.size() >= p.total) { estado(p); return; }
         p.cargando = true;
         final String q = p.buscar; final int desde = p.filas.size();
         app.ejecutar(new Aplicacion.Tarea<JSONObject>() {
@@ -311,11 +396,31 @@ public class Principal extends Activity implements Aplicacion.Oyente {
         });
     }
 
+    /** Lo que hay en el celular. Las filas nuevas reemplazan a las viejas de una vez, sin parpadeo. */
+    private void cargarLocal(final Pantalla p) {
+        if (p.cargando || p.total >= 0 || p.error != null) { estado(p); return; }
+        p.cargando = true; final String q = p.buscar;
+        app.ejecutar(new Aplicacion.Tarea<List<Object>>() {
+            @Override public List<Object> hacer() {
+                List<Object> l = new ArrayList<>(); Fonoteca t = app.coleccion.leer();
+                if (p.tipo <= ALBUMES || p.tipo == LISTAS) for (Fonoteca.Grupo g : p.tipo == ARTISTAS ? t.artistas(q) : p.tipo == ALBUMES ? t.albumes(q) : app.coleccion.listas(q)) { Fila f = new Fila(); f.nombre = g.nombre; f.detalle = g.detalle; f.cantidad = g.cantidad; f.ejemplo = g.ejemplo; f.id = g.id; f.tipo = p.tipo; l.add(f); }
+                else l.addAll(delCelular(p));
+                return l;
+            }
+            @Override public void listo(List<Object> l) { p.cargando = false; if (!q.equals(p.buscar)) { p.total = -1; if (p == ver()) cargarLocal(p); return; } p.filas.clear(); p.filas.addAll(l); p.total = l.size(); verEstado(); if (p == ver()) { int y = p.y; p.y = 0; adaptador.notifyDataSetChanged(); if (y > 0) lista.setSelection(y); botones(p); } estado(p); }
+            @Override public void fallo(Throwable e) { p.cargando = false; p.error = Errores.explicar(e); estado(p); }
+        });
+    }
+    private List<Cancion> delCelular(Pantalla p) {
+        Fonoteca t = app.coleccion.leer();
+        return p.tipo == ARTISTA ? t.deArtista(p.artista) : p.tipo == ALBUM ? t.deAlbum(p.titulo, p.artista) : p.tipo == LISTA ? app.coleccion.deLista(p.id) : t.canciones(p.buscar);
+    }
+
     private interface Con { void canciones(List<Cancion> l); }
     private void todas(final Pantalla p, final Con c) {
         if (p.total >= 0 && p.filas.size() >= p.total) { List<Cancion> l = new ArrayList<>(); for (Object o : p.filas) if (o instanceof Cancion) l.add((Cancion) o); if (!l.isEmpty()) c.canciones(l); return; }
         app.ejecutar(new Aplicacion.Tarea<List<Cancion>>() {
-            @Override public List<Cancion> hacer() throws Exception { return app.cliente.canciones(filtro(p)); }
+            @Override public List<Cancion> hacer() throws Exception { return p.local ? delCelular(p) : app.cliente.canciones(filtro(p)); }
             @Override public void listo(List<Cancion> l) { if (l.isEmpty()) aviso("No hay canciones"); else c.canciones(l); }
             @Override public void fallo(Throwable e) { aviso(Errores.explicar(e)); }
         });
@@ -329,6 +434,7 @@ public class Principal extends Activity implements Aplicacion.Oyente {
         Pantalla p = ver();
         if (i < 0 || i >= p.filas.size()) return;
         Object o = p.filas.get(i);
+        if (eligiendo) { app.seleccion.alternar(((Fila) o).elegido()); app.guardarSeleccion(); adaptador.notifyDataSetChanged(); botones(p); return; }
         if (o instanceof Fila) { entrar(pantallaDe((Fila) o)); return; }
         if (p.tipo == COLA) { if (Reproductor.yo != null) Reproductor.yo.irA(i); else { Reproductor.indice = i; Reproductor.retomar = 0; Reproductor.orden(this, "sonar"); } return; }
         if (p.tipo == DESCARGAS && app.base.estado(((Cancion) o).id) != Base.LISTA) { aviso("Todavía no se ha descargado"); return; }
@@ -339,6 +445,7 @@ public class Principal extends Activity implements Aplicacion.Oyente {
     private boolean opciones(final int i) {
         final Pantalla p = ver();
         if (i < 0 || i >= p.filas.size()) return false;
+        if (eligiendo) { tocar(i); return true; }
         final Object o = p.filas.get(i);
         final boolean cancion = o instanceof Cancion;
         final List<String> n = new ArrayList<>(); final List<Runnable> r = new ArrayList<>();
@@ -354,11 +461,112 @@ public class Principal extends Activity implements Aplicacion.Oyente {
             if (i != Reproductor.indice) { n.add("Reproducir a continuación"); r.add(new Runnable() { @Override public void run() { moverEnCola(i, i < Reproductor.indice ? Reproductor.indice : Reproductor.indice + 1); } }); }
             n.add("Quitar de la cola"); r.add(new Runnable() { @Override public void run() { if (i == Reproductor.indice) { aviso("Es la que está sonando"); return; } if (i < Reproductor.cola.size()) { Reproductor.cola.remove(i); if (i < Reproductor.indice) Reproductor.indice--; if (Reproductor.yo != null) Reproductor.yo.prepararSiguiente(); app.guardarCola(); p.total = -1; cargar(); } } }); }
         int e = cancion ? app.base.estado(((Cancion) o).id) : -1;
-        if (e == Base.LISTA || p.tipo == DESCARGAS) { n.add("Borrar del celular"); r.add(new Runnable() { @Override public void run() { Cancion g = app.base.guardada(((Cancion) o).id); if (g != null && g.externa) borrarExternas(Collections.singletonList(g)); else Descargas.borrar(Principal.this, (Cancion) o); } }); }
+        if (!cancion && !p.local) { final Seleccion.Elegido el = ((Fila) o).elegido(); n.add(app.seleccion.tiene(el) ? "Dejar de sincronizar" : "Mantener sincronizado"); r.add(new Runnable() { @Override public void run() { alternarSincronia(el); } }); }
+        if (cancion && Coleccion.ajena(((Cancion) o).id)) { n.add("Borrar del celular"); r.add(new Runnable() { @Override public void run() { borrarExternas(Collections.singletonList((Cancion) o)); } }); }
+        else if (!cancion && p.local || cancion && p.local && e == -1) { /* ya está aquí: no hay nada que descargar */ }
+        else if (e == Base.LISTA || p.tipo == DESCARGAS) { n.add("Borrar del celular"); r.add(new Runnable() { @Override public void run() { Cancion g = app.base.guardada(((Cancion) o).id); if (g != null && g.externa) borrarExternas(Collections.singletonList(g)); else Descargas.borrar(Principal.this, (Cancion) o); } }); }
         else { n.add("Descargar"); r.add(new Runnable() { @Override public void run() { que[0] = new Con() { @Override public void canciones(List<Cancion> l) { confirmarDescarga(l); } }; con.run(); } }); }
         new AlertDialog.Builder(this).setTitle(cancion ? ((Cancion) o).titulo : ((Fila) o).nombre).setItems(n.toArray(new String[0]), new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface x, int k) { r.get(k).run(); } }).show();
         return true;
     }
+
+    // ------------------------------------------------------------ los dos modos
+
+    private void verEstado() {
+        if (franja == null) return;
+        int e = app.enlace.estado(), esperan = app.base.contar(Base.PENDIENTE) + app.base.contar(Base.BAJANDO);
+        luz.poner(e);
+        estadoA.setText(e == Enlace.CONECTADO ? "Conectado " + app.enlace.via() : e == Enlace.BUSCANDO ? "Buscando tu computador…" : "Sin conexión");
+        estadoB.setText(e == Enlace.SIN ? esperan > 0 ? esperan + (esperan == 1 ? " descarga en espera" : " descargas en espera") : app.coleccion.total > 0 ? Fonoteca.cuantas(app.coleccion.total) + " en este celular" : "Música de este celular" : app.cliente.nombre() + (e == Enlace.CONECTADO && esperan > 0 ? " · bajando " + esperan : ""));
+        bConectar.setText(e == Enlace.CONECTADO ? "Desconectar" : e == Enlace.BUSCANDO ? "Cancelar" : "Conectar");
+        bConectar.setBackground(new Vidrio.Pildora(e == Enlace.SIN ? Tono.t.acento : Tono.mezcla(Tono.t.medio, Tono.t.bajo, 0.5f), d)); bConectar.setPadding(px(14), 0, px(14), 0);
+        if (ajustes != null) ajustes.refrescar();
+    }
+    void alternarEnlace() {
+        if (app.enlace.estado() != Enlace.SIN) { app.enlace.manual = true; app.enlace.desconectar(null); return; }
+        if (!app.cliente.emparejado()) { emparejar(); return; }
+        app.enlace.conectar(false, false, new Enlace.Fin() { @Override public void fin(boolean bien, String error, boolean sinPermiso) {
+            if (bien || isFinishing() || !visible) return;
+            if (sinPermiso) { aviso(error); emparejar(); return; }
+            new AlertDialog.Builder(Principal.this).setTitle("No se pudo conectar").setMessage(error + ".\n\nMientras tanto puedes seguir oyendo la música de este celular.").setPositiveButton("Reintentar", new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface x, int i) { alternarEnlace(); } }).setNegativeButton("Cerrar", null).setNeutralButton("Usar el cable", new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface x, int i) { ayudaCable(); } }).show();
+        } });
+    }
+    void ayudaCable() {
+        new AlertDialog.Builder(this).setTitle("Conectar por cable").setMessage("Conecta el celular al computador y usa una de estas dos formas:\n\n1. Compartir internet por USB. Actívalo en los ajustes de Android y pulsa «Conectar». Ten en cuenta que el computador podría usar los datos del celular mientras esté activo.\n\n2. Depuración por USB. Si ya la usas, el computador abre el camino solo, sin pasar por ninguna red. Necesita el programa adb (paquete android-tools) y aceptar el aviso en el celular.\n\nEn los dos casos, Lumo debe estar abierto en el computador y compartiendo.")
+            .setPositiveButton("Abrir compartir por USB", new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface x, int i) {
+                try { startActivity(new Intent().setClassName("com.android.settings", "com.android.settings.TetherSettings")); }
+                catch (RuntimeException e) { try { startActivity(new Intent(android.provider.Settings.ACTION_WIRELESS_SETTINGS)); } catch (RuntimeException z) { Errores.anotar("Ajustes de red", z); aviso("Búscalo en los ajustes de Android, en «Zona Wi-Fi y compartir»"); } }
+            } }).setNegativeButton("Cerrar", null).show();
+    }
+    /** Cambió el modo: se muestra la música de este celular o la del computador, en la misma sección si existe. */
+    @Override public void cambioEnlace() {
+        verEstado();
+        if (app.enlace.estado() == Enlace.BUSCANDO) return;
+        boolean local = !app.enlace.enLinea();
+        if (!local) app.caratulas.reintentar();
+        if (local && eligiendo) { eligiendo = false; }
+        if (ver().local == local) { mostrar(); return; }
+        Pantalla antes = ver();
+        if (antes.tipo == COLA) { for (int i = pila.size() - 2; i >= 0; i--) pila.remove(i); pila.add(0, new Pantalla(ARTISTAS)); return; }
+        int t = pila.get(0).tipo; buscar.setText(""); buscar.setVisibility(View.GONE);
+        pila.clear(); pila.add(new Pantalla(hay(t) ? t : ARTISTAS)); ver1 = ver().tipo; mostrar(); animarEntrada(!local);
+    }
+    /** Hay música nueva en el celular, o falta alguna. */
+    @Override public void cambioColeccion() {
+        for (Pantalla p : pila) if (p.local && p.tipo != COLA && p.tipo != DESCARGAS) { p.total = -1; p.error = null; if (p == ver()) p.y = lista.getFirstVisiblePosition(); }
+        Pantalla p = ver(); if (p.local && p.tipo != COLA && p.tipo != DESCARGAS) cargarLocal(p);
+    }
+
+    // ------------------------------------------------------------ qué sincronizar
+
+    private static Seleccion.Elegido elegidoDe(Pantalla p) { return new Seleccion.Elegido(p.tipo == ARTISTA ? Seleccion.ARTISTA : p.tipo == ALBUM ? Seleccion.ALBUM : Seleccion.LISTA, p.titulo, p.tipo == ALBUM ? p.artista : "", p.id); }
+    private void alternarSincronia(Seleccion.Elegido e) {
+        boolean si = app.seleccion.alternar(e); app.guardarSeleccion();
+        aviso(si ? "«" + e.nombre + "» se mantendrá sincronizado" : "«" + e.nombre + "» ya no se sincroniza. Lo descargado se queda en el celular");
+        app.sincronizarSeleccion(false); if (ver().tipo == SINCRONIZAR) recargar();
+    }
+    void elegir(boolean abrir) {
+        if (abrir && !app.enlace.enLinea()) { aviso("Conéctate a tu computador para elegir"); return; }
+        eligiendo = abrir; pestana(abrir ? ARTISTAS : SINCRONIZAR);
+        if (!abrir) app.sincronizarSeleccion(true);
+    }
+    @Override public void cambioSincronia() { if (ver().tipo == SINCRONIZAR && !eligiendo) { ver().y = lista.getFirstVisiblePosition(); mostrar(); } }
+    private int porBajar(Seleccion.Plan p) { int n = 0; for (Cancion c : p.faltan) { int e = app.base.estado(c.id); if (e == -1 || e == Base.FALLIDA) n++; } return n; }
+    private int enMarcha(Seleccion.Plan p) { int n = app.base.contar(Base.PENDIENTE) + app.base.contar(Base.BAJANDO); return p.faltan.size() + p.enCamino > 0 ? n : 0; }
+    private String notaDe(Pantalla p) {
+        if (eligiendo) return "Marca lo que quieras tener siempre en el celular. Lo nuevo que agregues en el computador llegará solo.";
+        if (p.tipo == DESCARGAS && !app.enlace.enLinea()) return "Estas descargas siguen cuando te conectes a tu computador.";
+        if (p.tipo != SINCRONIZAR || app.seleccion.cuantos() == 0) return null;
+        Seleccion.Plan q = app.plan; if (app.calculando && q == null || q == null) return "Comparando con tu computador…";
+        int faltan = porBajar(q), bajan = enMarcha(q);
+        String s = faltan == 0 ? bajan > 0 ? "Sincronizando: " + (bajan == 1 ? "falta " : "faltan ") + Fonoteca.cuantas(bajan) : "Todo al día: " + Fonoteca.cuantas(q.total) + " en este celular" : (faltan == 1 ? "Falta " : "Faltan ") + Fonoteca.cuantas(faltan) + ", cerca de " + tamano(q.peso) + ". Hay " + tamano(Aplicacion.libre()) + " libres";
+        if (!q.ausentes.isEmpty()) s += ".\nYa no aparece en el computador: " + TextUtils.join(", ", q.ausentes);
+        return s;
+    }
+    private void quitarSobrantes(final List<Cancion> l) {
+        new AlertDialog.Builder(this).setTitle("Quitar " + Fonoteca.cuantas(l.size()) + " del celular").setMessage("Las trajo la sincronización y ya no forman parte de lo que elegiste. Lo que descargaste por tu cuenta, lo que copiaste tú y los archivos del computador no se tocan.").setPositiveButton("Quitar", new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface x, int i) {
+            app.ejecutar(new Aplicacion.Tarea<Void>() {
+                @Override public Void hacer() { for (Cancion c : l) if (c.id != Descargas.actual) Descargas.borrar(Principal.this, c); return null; }
+                @Override public void listo(Void v) { aviso("Listo"); app.sincronizarSeleccion(true); }
+                @Override public void fallo(Throwable e) { aviso(Errores.explicar(e)); }
+            });
+        } }).setNegativeButton("Cancelar", null).show();
+    }
+
+    // ------------------------------------------------------------ ajustes
+
+    void verAjustes(boolean animar) {
+        if (ajustes != null) return;
+        ajustes = new Ajustes(this); ((ViewGroup) raiz.getParent()).addView(ajustes.vista, -1, -1); globo.bringToFront(); esconderTeclado();
+        if (animar && !Vidrio.quieto) { ajustes.vista.setTranslationX(getResources().getDisplayMetrics().widthPixels); ajustes.vista.animate().translationX(0).setDuration(220).start(); }
+    }
+    void cerrarAjustes() {
+        final View v = ajustes == null ? null : ajustes.vista; ajustes = null;
+        if (v == null) return;
+        if (Vidrio.quieto) ((ViewGroup) v.getParent()).removeView(v);
+        else v.animate().translationX(v.getWidth()).setDuration(180).withEndAction(new Runnable() { @Override public void run() { ViewGroup g = (ViewGroup) v.getParent(); if (g != null) g.removeView(v); } }).start();
+    }
+    void usarPiel(int k) { Tono.t = Tono.TODOS[k]; app.ajustes.edit().putInt("piel", k).apply(); ver().y = lista.getFirstVisiblePosition(); boolean abierto = completo != null; construir(); cambioReproduccion(); if (abierto) abrirCompleto(); }
 
     private void moverEnCola(int de, int a) {
         List<Cancion> q = Reproductor.cola;
@@ -372,17 +580,18 @@ public class Principal extends Activity implements Aplicacion.Oyente {
     // ------------------------------------------------------------ música que ya estaba en el celular
 
     private void ofrecerLocales() {
-        if (!app.cliente.emparejado() || app.ajustes.getBoolean("pidioMusica", false) || Locales.permitido(this)) return;
+        if (app.ajustes.getBoolean("pidioMusica", false) || Locales.permitido(this)) return;
         app.ajustes.edit().putBoolean("pidioMusica", true).apply(); pedirLocales();
     }
-    private void pedirLocales() {
-        if (!app.cliente.emparejado()) { emparejar(); return; }
-        if (Locales.permitido(this)) { app.buscarLocales(true); return; }
+    void pedirLocales() {
+        if (Locales.permitido(this)) { revisarMusica(); return; }
         final boolean cerrado = app.ajustes.getBoolean("negoMusica", false) && !shouldShowRequestPermissionRationale(Locales.PERMISO);
-        new AlertDialog.Builder(this).setTitle("¿Ya copiaste música a este celular?").setMessage("Lumo puede revisar la música guardada aquí, por ejemplo la que pasaste por cable, y marcar como descargadas las canciones que también están en tu computador. Así no las bajas dos veces y suenan sin conexión." + (cerrado ? "\n\nEl permiso está negado. Actívalo en Permisos, dentro de los ajustes de la aplicación." : "\n\nAndroid te pedirá permiso para leer la música."))
-            .setPositiveButton(cerrado ? "Abrir los ajustes" : "Revisar", new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface x, int i) { if (cerrado) abrirAjustes(); else requestPermissions(new String[]{Locales.PERMISO}, 3); } }).setNegativeButton("Ahora no", null).show();
+        new AlertDialog.Builder(this).setTitle("La música de este celular").setMessage("Con tu permiso, Lumo Móvil muestra y toca toda la música que ya tienes guardada aquí, sin necesidad de un computador. Cuando te conectes a uno, también la reconoce para no bajarla dos veces." + (cerrado ? "\n\nEl permiso está negado. Actívalo en Permisos, dentro de los ajustes de la aplicación." : ""))
+            .setPositiveButton(cerrado ? "Abrir los ajustes" : "Continuar", new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface x, int i) { if (cerrado) abrirAjustesDeAndroid(); else requestPermissions(new String[]{Locales.PERMISO}, 3); } }).setNegativeButton("Ahora no", null).show();
     }
-    private void abrirAjustes() { try { startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", getPackageName(), null))); } catch (RuntimeException e) { Errores.anotar("Abrir ajustes", e); } }
+    void abrirAjustesDeAndroid() { try { startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", getPackageName(), null))); } catch (RuntimeException e) { Errores.anotar("Abrir ajustes", e); } }
+
+    private void revisarMusica() { app.coleccion.cambioMedios(); cambioColeccion(); if (app.enlace.enLinea()) app.buscarLocales(true); else aviso("Revisando la música de este celular"); }
 
     /** Android no deja que una aplicación borre archivos que no creó sin que el dueño lo confirme. */
     @Override public void borrarExternas(List<Cancion> l) {
@@ -414,27 +623,22 @@ public class Principal extends Activity implements Aplicacion.Oyente {
         if (que != 7) return;
         if (r != RESULT_OK) { externas.clear(); aviso("No se borró nada más"); return; }
         if (Build.VERSION.SDK_INT < 30) { pedirBorrado(); return; }
-        int n = externas.size(); for (Cancion c : externas) app.base.quitar(c.id); externas.clear();
+        int n = externas.size(); for (Cancion c : externas) app.base.quitar(c.id); externas.clear(); app.coleccion.cambioMedios(); cambioColeccion();
         aviso(n == 1 ? "Canción borrada del celular" : n + " canciones borradas del celular"); app.avisar(1, null);
     }
 
     private void confirmarDescarga(final List<Cancion> l) {
+        if (!app.enlace.enLinea()) { aviso("Conéctate a tu computador para descargar"); return; }
         final List<Cancion> faltan = new ArrayList<>(); long peso = 0; int aqui = 0;
         for (Cancion c : l) { int e = app.base.estado(c.id); if (e == Base.LISTA) aqui++; if (e == -1 || e == Base.FALLIDA) { faltan.add(c); peso += c.tamano; } }
         if (faltan.isEmpty()) { aviso(aqui == l.size() ? l.size() == 1 ? "Ya está en este celular" : "Las " + aqui + " canciones ya están en este celular" : "Ya está todo descargado o en espera"); return; }
-        long libre = new StatFs(Environment.getExternalStorageDirectory().getPath()).getAvailableBytes();
+        long libre = Aplicacion.libre();
         if (peso > libre - 200L * 1024 * 1024) { new AlertDialog.Builder(this).setTitle("No hay espacio suficiente").setMessage("Se necesitan cerca de " + tamano(peso) + " y el celular tiene " + tamano(libre) + " libres.").setPositiveButton("Entendido", null).show(); return; }
-        final Runnable ya = new Runnable() { @Override public void run() {
-            app.ejecutar(new Aplicacion.Tarea<Integer>() {
-                @Override public Integer hacer() { return app.base.encolar(faltan); }
-                @Override public void listo(Integer n) { aviso(n == 1 ? "Descargando" : "Descargando " + n + " canciones"); Descargas.iniciar(Principal.this); cambioDescargas(); }
-                @Override public void fallo(Throwable e) { aviso(Errores.explicar(e)); }
-            });
-        } };
+        final Runnable ya = new Runnable() { @Override public void run() { app.bajar(faltan, faltan.size() == 1 ? "Descargando" : "Descargando " + Fonoteca.cuantas(faltan.size())); } };
         if (faltan.size() == 1) ya.run();
         else new AlertDialog.Builder(this).setTitle("Descargar " + faltan.size() + " canciones").setMessage((aqui > 0 ? aqui == 1 ? "Una ya está en el celular y no se baja de nuevo. " : aqui + " ya están en el celular y no se bajan de nuevo. " : "") + "Ocuparán cerca de " + tamano(peso) + " en Music/Lumo." + (app.cliente.remota() ? "\n\nEstás conectado desde fuera de la casa: puede gastar datos móviles." : "")).setPositiveButton("Descargar", new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface x, int i) { ya.run(); } }).setNegativeButton("Cancelar", null).show();
     }
-    private static String tamano(long b) { return b >= 1L << 30 ? String.format(java.util.Locale.getDefault(), "%.1f gigabytes", b / 1073741824.0) : Math.max(1, b >> 20) + " megabytes"; }
+    static String tamano(long b) { return b >= 1L << 30 ? String.format(java.util.Locale.getDefault(), "%.1f gigabytes", b / 1073741824.0) : Math.max(1, b >> 20) + " megabytes"; }
 
     // ------------------------------------------------------------ filas
 
@@ -453,14 +657,24 @@ public class Principal extends Activity implements Aplicacion.Oyente {
                 int e = app.base.estado(x.id);
                 c.a.setText(x.titulo); c.a.setTextColor(suena ? t.marca : t.texto);
                 c.b.setText(x.artista + " · " + (ver().tipo == ALBUM ? Cancion.tiempo(x.duracion) : x.album) + (ver().tipo == DESCARGAS && x.externa ? " · copiada por ti" : ""));
-                c.m.setVisibility(ver().tipo == COLA ? View.GONE : View.VISIBLE); c.m.poner(e, x.id == Descargas.actual ? Descargas.porcentaje : 0);
-                c.m.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View w) { int e = app.base.estado(x.id); if (e == -1 || e == Base.FALLIDA) confirmarDescarga(Collections.singletonList(x)); else opciones(i); } });
+                c.m.setVisibility(ver().tipo == COLA ? View.GONE : View.VISIBLE); final boolean aqui = ver().local && ver().tipo != DESCARGAS; c.m.poner(aqui ? Vidrio.MARCA_MAS : e, x.id == Descargas.actual ? Descargas.porcentaje : 0);
+                c.m.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View w) { int e = app.base.estado(x.id); if (!aqui && (e == -1 || e == Base.FALLIDA)) confirmarDescarga(Collections.singletonList(x)); else opciones(i); } });
             } else {
                 final Fila x = (Fila) o; ejemplo = x.ejemplo;
-                c.a.setText(x.nombre); c.a.setTextColor(t.texto); int n = x.tipo == ARTISTAS ? app.base.cuantas(x.nombre, "") : x.tipo == ALBUMES ? app.base.cuantas(x.detalle, x.nombre) : 0; boolean todo = n > 0 && n >= x.cantidad;
-                c.b.setText(x.detalle + (todo ? " · en este celular" : n > 0 ? " · " + n + " de " + x.cantidad + " en este celular" : ""));
-                c.m.setVisibility(View.VISIBLE); c.m.poner(todo ? Base.LISTA : -1, 0);
-                c.m.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View w) { todas(pantallaDe(x), new Con() { @Override public void canciones(List<Cancion> l) { confirmarDescarga(l); } }); } });
+                c.a.setText(x.nombre); c.a.setTextColor(t.texto); c.m.setVisibility(View.VISIBLE);
+                if (ver().tipo == SINCRONIZAR) {
+                    Seleccion.Elegido el = x.elegido(); Seleccion.Plan pl = app.plan; int[] q = pl == null ? null : pl.porElegido.get(el.clave()); int hay = x.tipo == ARTISTAS && q != null ? Math.max(q[0], app.base.cuantas(x.nombre, "")) : x.tipo == ALBUMES && q != null ? Math.max(q[0], app.base.cuantas(x.detalle, x.nombre)) : q == null ? 0 : q[0];
+                    String que = x.tipo == ARTISTAS ? "Artista" : x.tipo == ALBUMES ? "Álbum de " + x.detalle : "Lista";
+                    c.b.setText(que + (q == null ? "" : q[1] == 0 ? " · no aparece en el computador" : hay >= q[1] ? " · al día" : " · " + hay + " de " + q[1] + " aquí"));
+                    c.m.poner(q != null && q[1] > 0 && hay >= q[1] ? Base.LISTA : Vidrio.MARCA_MAS, 0);
+                } else if (eligiendo) { c.b.setText(x.detalle); c.m.poner(app.seleccion.tiene(x.elegido()) ? Vidrio.MARCA_PUESTA : Vidrio.MARCA_VACIA, 0); }
+                else if (ver().local) { c.b.setText(x.detalle); c.m.poner(Vidrio.MARCA_MAS, 0); }
+                else {
+                    int n = x.tipo == ARTISTAS ? app.base.cuantas(x.nombre, "") : x.tipo == ALBUMES ? app.base.cuantas(x.detalle, x.nombre) : 0; boolean todo = n > 0 && n >= x.cantidad;
+                    c.b.setText(x.detalle + (app.seleccion.tiene(x.elegido()) ? " · sincronizado" : "") + (n > 0 && !todo ? " · " + n + " de " + x.cantidad + " aquí" : ""));
+                    c.m.poner(todo ? Base.LISTA : -1, 0);
+                }
+                c.m.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View w) { if (eligiendo) tocar(i); else if (ver().local || ver().tipo == SINCRONIZAR) opciones(i); else todas(pantallaDe(x), new Con() { @Override public void canciones(List<Cancion> l) { confirmarDescarga(l); } }); } });
             }
             final long id = ejemplo; c.de = id; Bitmap b = app.caratulas.ya(id); c.i.poner(b);
             if (b == null) app.caratulas.pedir(id, new Caratulas.Entrega() { @Override public void lista(long k, Bitmap n) { if (c.de == k) c.i.poner(n); } });
@@ -557,7 +771,7 @@ public class Principal extends Activity implements Aplicacion.Oyente {
 
     // ------------------------------------------------------------ sonido: ecualizador y envolvente
 
-    private void abrirMesa() {
+    void abrirMesa() {
         if (mesa != null) return;
         final Tono t = Tono.t; final Ecualizacion e = app.sonido.eq; final boolean ancho = getResources().getConfiguration().screenWidthDp > getResources().getConfiguration().screenHeightDp;
         LinearLayout l = caja(true); l.setBackground(new Vidrio.Cuerpo(d, px(52))); l.setClickable(true); l.setPadding(px(14), px(6), px(14), px(12));
@@ -602,7 +816,7 @@ public class Principal extends Activity implements Aplicacion.Oyente {
 
     private boolean puedeAnalizar() { return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED; }
     private void cambiarVisual(int d) {
-        if (app.enAhorro()) { elegirAhorro(); return; }
+        if (app.enAhorro()) { aviso("Las animaciones están apagadas para ahorrar batería. Se cambia en Ajustes"); return; }
         int t = app.ajustes.getInt("visual", MotorVisual.BARRAS);
         if (d != 0 && (t == MotorVisual.CARATULA || puedeAnalizar())) { t = (t + d + MotorVisual.CUANTOS) % MotorVisual.CUANTOS; app.ajustes.edit().putInt("visual", t).apply(); }
         mostrarVisual(true);
@@ -626,29 +840,25 @@ public class Principal extends Activity implements Aplicacion.Oyente {
         miniVisual.setSuena(puede && s && completo == null);
         if (visual != null) visual.setSuena(puede && s);
     }
-    private void aplicarAhorro() {
+    void aplicarAhorro() {
         Vidrio.quieto = app.enAhorro();
         if (Vidrio.quieto && ampliado) ampliar(false);
         if (completo != null) { mostrarVisual(false); led.invalidate(); }
         cambioReproduccion();
-    }
-    private void elegirAhorro() {
-        final String[] q = {"Desactivado: animaciones siempre", "Automático: cuando el celular active su ahorro de batería", "Siempre: sin animaciones"};
-        new AlertDialog.Builder(this).setTitle("Ahorro de batería").setSingleChoiceItems(q, app.modoAhorro(), new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface y, int k) { app.ajustes.edit().putInt("ahorro", k).apply(); y.dismiss(); aplicarAhorro(); } }).setNegativeButton("Cerrar", null).show();
     }
     private void pedirPermisoVisual() {
         final boolean cerrado = app.ajustes.getBoolean("negoVisual", false) && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO);
         app.ajustes.edit().putBoolean("pidioVisual", true).apply();
         new AlertDialog.Builder(this).setTitle("Animaciones que siguen la música").setMessage("Para leer la música que suena, Android exige el permiso del micrófono. Lumo solo analiza lo que él mismo reproduce: no usa el micrófono, no graba y no envía nada." + (cerrado ? "\n\nEl permiso está negado. Actívalo en Permisos, dentro de los ajustes de la aplicación." : ""))
             .setPositiveButton(cerrado ? "Abrir los ajustes" : "Continuar", new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface x, int i) {
-                if (cerrado) abrirAjustes(); else requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 2);
+                if (cerrado) abrirAjustesDeAndroid(); else requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 2);
             } }).setNegativeButton("Ahora no", null).show();
     }
     @Override public void onRequestPermissionsResult(int que, String[] p, int[] r) {
         super.onRequestPermissionsResult(que, p, r);
         if (que == 3 && r.length > 0) {
-            if (r[0] == PackageManager.PERMISSION_GRANTED) app.buscarLocales(true);
-            else { app.ajustes.edit().putBoolean("negoMusica", true).apply(); aviso("Sin ese permiso no se puede saber qué música ya tienes"); }
+            if (r[0] == PackageManager.PERMISSION_GRANTED) { revisarMusica(); verEstado(); }
+            else { app.ajustes.edit().putBoolean("negoMusica", true).apply(); aviso("Sin ese permiso solo se ve la música que baje Lumo"); }
             return;
         }
         if (que != 2 || r.length == 0) return;
@@ -687,7 +897,7 @@ public class Principal extends Activity implements Aplicacion.Oyente {
         miniTitulo.setText(c.titulo); miniDetalle.setText(Reproductor.cargando() ? "Cargando…" : c.artista);
         miniPlay.poner(s ? Vidrio.PAUSA : Vidrio.PLAY, true, s ? "Pausar" : "Reproducir");
         if (completo != null) {
-            boolean local = app.base.estado(c.id) == Base.LISTA;
+            boolean local = app.enCelular(c);
             led.calidad(!local && app.liviana() ? "" : c.calidad());
             led.textos(c.titulo, c.artista + " · " + c.album, Reproductor.cargando() ? "Cargando…" : local ? "En este celular" : app.liviana() ? "Desde el computador, liviana" : "Desde el computador, original");
             led.mover(s); visual.setPista(c.titulo, c.artista + " · " + c.album);
@@ -706,12 +916,15 @@ public class Principal extends Activity implements Aplicacion.Oyente {
     @Override public void cambioDescargas() {
         Pantalla p = ver();
         if (p.tipo == DESCARGAS && System.currentTimeMillis() - ultimaLista > 900) { ultimaLista = System.currentTimeMillis(); if (!p.cargando) { p.total = -1; cargar(); } }
+        else if (p.local && !dentro(p.tipo) || p.local && p.tipo != COLA) cambioColeccion();
         else adaptador.notifyDataSetChanged();
+        verEstado(); if (p.tipo == SINCRONIZAR && !eligiendo) botones(p);
+        if (p.tipo == SINCRONIZAR && app.plan != null && !app.calculando && app.plan.enCamino + app.plan.faltan.size() > 0 && Descargas.actual == 0 && app.base.contar(Base.PENDIENTE) == 0) app.sincronizarSeleccion(true);
     }
     /** Con un diálogo abierto el globo quedaría detrás. */
     @Override public void aviso(String t) { if (hasWindowFocus()) globo.mostrar(t); else Toast.makeText(this, t, t.length() > 40 ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT).show(); }
     @Override public void cambioCatalogo() {
-        for (Pantalla p : pila) if (p.tipo != COLA) { p.filas.clear(); p.total = -1; p.error = null; p.cargando = false; }
+        for (Pantalla p : pila) if (p.tipo != COLA && !p.local) { p.filas.clear(); p.total = -1; p.error = null; p.cargando = false; }
         if (ver().tipo != COLA) recargar();
         ofrecerReemplazos();
     }
@@ -725,22 +938,22 @@ public class Principal extends Activity implements Aplicacion.Oyente {
 
     // ------------------------------------------------------------ emparejar y opciones
 
-    private void emparejar() {
+    void emparejar() {
         final LinearLayout l = caja(true); l.setPadding(px(22), px(10), px(22), 0);
-        final TextView e = texto("Buscando computadores en tu red…", 14, 0xffd0d8e4, false); l.addView(e);
+        final TextView e = texto("Buscando computadores en tu red y en el cable…", 14, 0xffd0d8e4, false); l.addView(e);
         final LinearLayout equipos = caja(true); l.addView(equipos, -1, -2);
         final EditText dir = new EditText(this); dir.setHint("Dirección del computador, por ejemplo 192.168.2.10"); dir.setSingleLine(true); dir.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI); l.addView(dir, -1, -2);
         final EditText cod = new EditText(this); cod.setHint("Código de seis números"); cod.setSingleLine(true); cod.setInputType(InputType.TYPE_CLASS_NUMBER); l.addView(cod, -1, -2);
         ScrollView s = new ScrollView(this); s.addView(l);
         final AlertDialog a = new AlertDialog.Builder(this).setTitle("Emparejar con el computador").setView(s).setPositiveButton("Emparejar", null).setNegativeButton("Ahora no", null).setNeutralButton("Buscar otra vez", null).create();
         final Runnable buscarEquipos = new Runnable() { @Override public void run() {
-            e.setText("Buscando computadores en tu red…"); equipos.removeAllViews();
+            e.setText("Buscando computadores en tu red y en el cable…"); equipos.removeAllViews();
             app.ejecutar(new Aplicacion.Tarea<List<Cliente.Equipo>>() {
-                @Override public List<Cliente.Equipo> hacer() { return Cliente.descubrir(3000); }
+                @Override public List<Cliente.Equipo> hacer() { List<Cliente.Equipo> l = new ArrayList<>(); Cliente.Equipo c = Cliente.enElCable(); if (c != null) l.add(c); l.addAll(Cliente.descubrir(3000)); return l; }
                 @Override public void listo(List<Cliente.Equipo> r) {
                     if (!a.isShowing()) return;
-                    e.setText(r.isEmpty() ? "No apareció ninguno. En Lumo abre «Mi celular», activa «Compartir» y escribe aquí la dirección que muestra." : "En Lumo abre «Mi celular», genera un código y escríbelo aquí:");
-                    for (final Cliente.Equipo q : r) { Button b = boton(q.nombre + "  ·  " + q.host, new View.OnClickListener() { @Override public void onClick(View v) { dir.setText(q.host + ":" + q.puerto); cod.requestFocus(); } }); LinearLayout.LayoutParams m = new LinearLayout.LayoutParams(-1, px(44)); m.topMargin = px(8); equipos.addView(b, m); }
+                    e.setText(r.isEmpty() ? "No apareció ninguno. En el computador abre Lumo, entra a «Mi celular», activa «Compartir» y escribe aquí la dirección que muestra." : "En Lumo abre «Mi celular», genera un código y escríbelo aquí:");
+                    for (final Cliente.Equipo q : r) { Button b = boton(q.nombre + "  ·  " + (q.host.equals(Cliente.CABLE) ? "por cable" : q.host), new View.OnClickListener() { @Override public void onClick(View v) { dir.setText(q.host + ":" + q.puerto); cod.requestFocus(); } }); LinearLayout.LayoutParams m = new LinearLayout.LayoutParams(-1, px(44)); m.topMargin = px(8); equipos.addView(b, m); }
                     if (r.size() == 1 && dir.length() == 0) dir.setText(r.get(0).host + ":" + r.get(0).puerto);
                 }
                 @Override public void fallo(Throwable x) { e.setText(Errores.explicar(x)); }
@@ -758,43 +971,13 @@ public class Principal extends Activity implements Aplicacion.Oyente {
             v.setEnabled(false); e.setText("Emparejando…");
             app.ejecutar(new Aplicacion.Tarea<String>() {
                 @Override public String hacer() throws Exception { app.cliente.emparejar(host, puerto, codigo, Build.MANUFACTURER + " " + Build.MODEL); return app.cliente.nombre(); }
-                @Override public void listo(String n) { app.guardarPerfil(); a.dismiss(); aviso("Emparejado con " + n); pestana(ARTISTAS); app.sincronizar(true); ofrecerLocales(); }
+                @Override public void listo(String n) { app.guardarPerfil(); a.dismiss(); aviso("Emparejado con " + n); app.enlace.emparejado(); }
                 @Override public void fallo(Throwable x) { v.setEnabled(true); e.setText(Errores.explicar(x)); }
             });
         } });
     }
 
-    private void menu() {
-        final String[] q = {"Automática: original en casa, liviana afuera", "Siempre original", "Siempre liviana"};
-        final String[] m = {"Sonido y ecualizador", "Buscar la música que ya está en el celular", "Calidad al transmitir", "Piel", "Ahorro de batería", "Borrar también lo que borres en el computador: " + (app.ajustes.getBoolean("borrarConPc", true) ? "sí" : "no"), app.cliente.emparejado() ? "Emparejar otro computador" : "Emparejar un computador", "Borrar todas las descargas", "Ver el registro de errores"};
-        new AlertDialog.Builder(this).setTitle(app.cliente.emparejado() ? "Conectado a " + app.cliente.nombre() : "Lumo Móvil").setItems(m, new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface x, int i) {
-            if (i == 0) abrirMesa();
-            else if (i == 1) pedirLocales();
-            else if (i == 2) new AlertDialog.Builder(Principal.this).setTitle(m[2]).setSingleChoiceItems(q, app.calidad(), new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface y, int k) { app.ajustes.edit().putInt("calidad", k).apply(); y.dismiss(); if (Reproductor.yo != null) Reproductor.yo.prepararSiguiente(); aviso("Se aplicará desde la próxima canción"); } }).show();
-            else if (i == 3) elegirPiel();
-            else if (i == 4) elegirAhorro();
-            else if (i == 5) elegirBorrado();
-            else if (i == 6) emparejar();
-            else if (i == 7) borrarTodo();
-            else verRegistro();
-        } }).show();
-    }
-    private void elegirPiel() {
-        HorizontalScrollView h = new HorizontalScrollView(this); h.setHorizontalScrollBarEnabled(false); LinearLayout l = caja(false); l.setPadding(px(16), px(12), px(16), px(4)); h.addView(l);
-        final AlertDialog a = new AlertDialog.Builder(this).setTitle("Piel").setView(h).setNegativeButton("Cerrar", null).create();
-        for (int i = 0; i < Tono.TODOS.length; i++) {
-            final int k = i; Vidrio.Muestra m = new Vidrio.Muestra(this, Tono.TODOS[i], Tono.TODOS[i] == Tono.t);
-            m.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { a.dismiss(); Tono.t = Tono.TODOS[k]; app.ajustes.edit().putInt("piel", k).apply(); ver().y = lista.getFirstVisiblePosition(); boolean abierto = completo != null; construir(); cambioReproduccion(); if (abierto) abrirCompleto(); } });
-            l.addView(m, px(112), px(112));
-        }
-        a.show();
-    }
-    private void elegirBorrado() {
-        final boolean si = app.ajustes.getBoolean("borrarConPc", true);
-        new AlertDialog.Builder(this).setTitle("Borrados del computador").setMessage("Cuando borras una canción desde Lumo en el computador, su copia también se borra de este celular la próxima vez que se conecte.\n\n" + (si ? "Ahora está activado." : "Ahora está desactivado. Al activarlo se aplicará también lo que hayas borrado mientras tanto."))
-            .setPositiveButton(si ? "Desactivar" : "Activar", new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface x, int i) { app.ajustes.edit().putBoolean("borrarConPc", !si).apply(); if (!si) app.sincronizar(true); } }).setNegativeButton("Cerrar", null).show();
-    }
-    private void borrarTodo() {
+    void borrarTodo() {
         int propias = 0, ajenas = 0; for (Base.Descarga z : app.base.todas()) if (z.estado == Base.LISTA) { if (z.c.externa) ajenas++; else propias++; }
         final int n = propias;
         if (n == 0) { aviso(ajenas > 0 ? "No hay descargas hechas por Lumo. La música que copiaste tú no se borra desde aquí" : "No hay descargas"); return; }
@@ -806,7 +989,7 @@ public class Principal extends Activity implements Aplicacion.Oyente {
             });
         } }).setNegativeButton("Cancelar", null).show();
     }
-    private void verRegistro() {
+    void verRegistro() {
         final String s = Errores.leer(); TextView t = texto(s, 12, 0xffd0d8e4, false); t.setTextIsSelectable(true); t.setPadding(px(20), px(10), px(20), 0); ScrollView v = new ScrollView(this); v.addView(t);
         new AlertDialog.Builder(this).setTitle("Registro de errores").setView(v).setPositiveButton("Cerrar", null).setNeutralButton("Compartir", new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface x, int i) { try { startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, s), "Compartir el registro")); } catch (RuntimeException e) { Errores.anotar("Compartir", e); aviso("No se pudo compartir"); } } }).show();
     }

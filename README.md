@@ -12,6 +12,8 @@ Reproductor de música para Linux con estética de los años 2000, ecualizador, 
 
 ![Lumo Móvil con las pieles Océano, Obsidiana, Mandarina y Uva](capturas/lumo-movil.jpg)
 
+![Lumo Móvil sin conexión, conectado por cable, eligiendo qué sincronizar y dos pieles de los ajustes](capturas/lumo-movil-modos.jpg)
+
 ![Lumo Móvil: canción en curso con volumen, y ecualizador de diez bandas](capturas/lumo-movil-sonido.jpg)
 
 - Cinco pieles, seis visualizaciones animadas y modo compacto.
@@ -22,6 +24,7 @@ Reproductor de música para Linux con estética de los años 2000, ecualizador, 
 - Descarga las carátulas que falten, con los datos de [MusicBrainz](https://musicbrainz.org) y las imágenes de [Cover Art Archive](https://coverartarchive.org).
 - Artistas sugeridos según lo que suena, y una clasificación de lo más escuchado.
 - Copia música al celular por cable o por la red, y reconoce la que ya está allí.
+- En el celular funciona sin conexión con toda la música que tengas ahí, y sincroniza solo los artistas, álbumes y listas que elijas.
 - Encuentra canciones, álbumes y artistas repetidos, y los compara lado a lado.
 - Corrige los nombres de artistas, álbumes y canciones con [Namizor](https://github.com/programaygrababogota/namizor-name-fix-compacter-for-music), y pasa a los colaboradores a los metadatos.
 - Organiza los archivos en carpetas con [Ganizor](https://github.com/programaygrababogota/music-organizer-ganizor), y puede deshacerlo.
@@ -110,21 +113,55 @@ El dispositivo debe tener activo el perfil 7.1 en la configuración de sonido de
 
 ## Celular
 
-- Instala `lumo-movil.apk` abriendo en el navegador del celular la dirección que muestra la página «Mi celular».
-- Android pregunta si puede leer tu música: con ese permiso, Lumo Móvil reconoce las canciones que ya estaban en el celular y las marca como descargadas, aunque las hayas copiado por cable o estén en otro formato. Así no se bajan dos veces. Para repetir la búsqueda: menú, «Buscar la música que ya está en el celular».
+Instala `lumo-movil.apk` abriendo en el navegador del celular la dirección que muestra la página «Mi celular».
+
+### Sin conexión y con conexión
+
+Lumo Móvil empieza siempre **sin conexión**: muestra y reproduce toda la música del celular, descargada con Lumo o no, y no envía nada por la red. Para eso pide permiso de leer tu música.
+
+La franja de arriba indica el modo. **Conectar** busca el computador, por cable o por la red, y agrega dos pestañas: **Sincronizar** y **Descargas**. Mientras dura la conexión, Artistas, Álbumes, Canciones y Listas muestran la biblioteca del computador, que puedes oír sin descargar. **Desconectar** vuelve a la música del celular. También se desconecta solo cinco minutos después de salir de la aplicación, si no está sonando ni descargando nada del computador, o cuando este deja de responder.
+
+La primera vez se empareja con el código de la página «Mi celular».
+
+### Conectar por cable
+
+Hay dos maneras, y sirven sin red inalámbrica:
+
+- **Compartir internet por USB.** En el celular: Ajustes, Conexión compartida, «Compartir Internet por USB». Lumo se conecta al activarlo. Mientras esté activo, el computador puede usar los datos móviles del celular. El cortafuegos debe permitir el paso, como se indica más abajo.
+- **Depuración USB.** Necesita el paquete `android-tools` en el computador y la opción «Depuración USB» de las opciones de desarrollador del celular. Lumo abre el camino solo al conectar el cable; la primera vez, el celular pide autorizar el computador. No usa datos móviles ni pasa por el cortafuegos.
+
+### Sincronizar solo lo que elijas
+
+1. Conéctate y abre **Sincronizar**, **Elegir…**.
+2. Marca artistas, álbumes o listas. Antes de descargar se muestra cuántas canciones faltan, cuánto pesan y cuánto espacio queda.
+3. Al conectarte de nuevo, lo que hayas agregado en el computador a esos artistas, álbumes o listas se descarga solo. Se puede desactivar.
+
+Si quitas algo de la elección, Lumo ofrece borrar sus canciones del celular, pero no lo hace sin preguntar. Lo que descargaste a mano o copiaste tú no entra en esa oferta. Las listas sincronizadas también se ven sin conexión.
+
+### Ajustes
+
+El botón del engranaje abre los ajustes: conexión, sincronización, sonido, piel, ahorro de batería y biblioteca.
+
+- **Conectar al enchufarlo** viene activado y solo usa el cable. **Conectar al abrir Lumo** viene desactivado.
+- Las cinco pieles son las mismas del computador.
+- **Ahorro de batería** apaga todas las animaciones: siempre, o solo cuando el celular active su propio ahorro. Lo segundo viene activado.
+
+### Otros detalles
+
+- Lumo Móvil reconoce las canciones que ya estaban en el celular y las marca como descargadas, aunque las hayas copiado por cable o estén en otro formato. Así no se bajan dos veces.
 - La pantalla «En curso» tiene detener, volumen, silencio y el mismo ecualizador de diez bandas del computador, con los mismos preajustes. También hay sonido envolvente para audífonos si el celular lo ofrece. La cola se puede ordenar, vaciar y descargar, y sigue ahí al volver a abrir la aplicación.
+- Ahí mismo están las visualizaciones: desliza para cambiarlas y toca para ampliarlas. Android pide para eso el permiso del micrófono, porque lo exige para leer la música que suena; Lumo no usa el micrófono, y sin el permiso muestra la carátula.
+- Lo que borres desde Lumo en el computador también se borra de las descargas del celular la próxima vez que se conecte. Si borraste una copia repetida que tenías en el celular, te ofrece descargar la que conservaste. Se puede desactivar en los ajustes. Lo que borres por fuera de Lumo, por ejemplo con Dolphin, no se borra del celular.
+- Las descargas quedan en `Music/Lumo/Artista/Álbum`, a la vista de cualquier reproductor.
 - Si el celular no encuentra el computador, permite el paso en el cortafuegos:
 
       sudo ufw allow 4747/tcp && sudo ufw allow 4748/udp
 
 - Fuera de la casa: instala Tailscale en ambos equipos con la misma cuenta. No abras puertos en el módem: el tráfico de Lumo no va cifrado por sí mismo y por eso rechaza conexiones de internet abierta.
-- En la pantalla «En curso» del celular están las mismas visualizaciones: desliza para cambiarlas y toca para ampliarlas. Android pide para eso el permiso del micrófono, porque lo exige para leer la música que suena; Lumo no usa el micrófono, y sin el permiso muestra la carátula.
-- Tiene las mismas cinco pieles del computador. Se cambian en el menú, en «Piel».
-- **Ahorro de batería**, en el menú, apaga todas las animaciones: siempre, o solo cuando el celular active su propio ahorro de batería. Lo segundo viene activado.
-- Lo que borres desde Lumo en el computador también se borra de las descargas del celular cuando abres la aplicación y se conecta. Si borraste una copia repetida que tenías en el celular, te ofrece descargar la que conservaste. Se puede desactivar en el menú. Lo que borres por fuera de Lumo, por ejemplo con Dolphin, no se borra del celular.
-- Las descargas quedan en `Music/Lumo/Artista/Álbum`, a la vista de cualquier reproductor.
 
-### Copiar por cable
+### Copiar archivos por cable
+
+Es otra manera de llevar música, desde el computador y sin abrir Lumo Móvil.
 
 1. Conecta el celular, desbloquéalo y, en el aviso de USB, elige «Transferir archivos».
 2. En el computador, haz clic derecho sobre canciones, álbumes, artistas o listas y elige **Copiar al celular por cable…**. Para copiarlo todo: «Mi celular», «Copiar toda la música…».
@@ -163,7 +200,7 @@ El registro de errores está en `~/.local/state/lumo/registro.txt`.
 
 Cierra cualquier otro programa que esté sonando: las pruebas del motor escuchan la salida de sonido.
 
-Las pruebas de carátulas necesitan el servicio simulado, `python3 pruebas/musicbrainz_falso.py 4900 registro.txt`, con `LUMO_MUSICBRAINZ=http://127.0.0.1:4900/ws/2` y `LUMO_CARATULAS=http://127.0.0.1:4900`. Las de copia por cable usan `servicio_mtp CARPETA`, que imita al de KDE, con `LUMO_MTP=CARPETA`. Sin ellos, esas partes se omiten.
+Las pruebas de carátulas necesitan el servicio simulado, `python3 pruebas/musicbrainz_falso.py 4900 registro.txt`, con `LUMO_MUSICBRAINZ=http://127.0.0.1:4900/ws/2` y `LUMO_CARATULAS=http://127.0.0.1:4900`. Las de copia por cable usan `servicio_mtp CARPETA`, que imita al de KDE, con `LUMO_MTP=CARPETA`. Sin ellos, esas partes se omiten. La parte `congelado` detiene unos segundos el servidor de sonido del usuario.
 
 La aplicación de Android se compila con `android/compilar.sh`, que indica lo que necesita. Si no encuentra una llave de firma, crea una nueva en `android/firma.jks`. Una aplicación firmada con otra llave no puede actualizar a la que ya está instalada: hay que desinstalar la anterior primero.
 

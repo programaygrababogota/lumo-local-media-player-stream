@@ -7,6 +7,7 @@
 #include "organizador.h"
 #include "portadas.h"
 #include "sugerencias.h"
+#include "usb.h"
 #include "corrector.h"
 #include "decodificador.h"
 #include "motor.h"
@@ -314,6 +315,21 @@ static void maltrato(const QString &carpeta) {
         inicios = 0; m.reproducir(carpeta + "/a.flac", 9999); esperar(2500, [&] { return ultima == 9999; }); esperar(500);
         comprobar(ultima == 9999 && m.posicionMs() > 200, "sigue funcionando después de 400 órdenes al azar");
     }
+}
+
+static void congelado(const QString &carpeta) {
+    std::printf("— Servidor de sonido congelado\n");
+    const auto servidor = [](const char *s) { return QProcess::execute("pkill", {s, "-x", "pipewire-pulse|pulseaudio"}) == 0; };
+    if (!servidor("-0")) { std::printf("  (sin servidor de sonido, se omite)\n"); return; }
+    { Motor m; qint64 ultima = 0; int errores = 0, vuelve = 0;
+      QObject::connect(&m, &Motor::pistaIniciada, &m, [&](qint64 f, const InfoAudio &) { ultima = f; });
+      QObject::connect(&m, &Motor::errorSalida, &m, [&] { ++errores; }); QObject::connect(&m, &Motor::salidaRecuperada, &m, [&] { ++vuelve; });
+      m.reproducir(carpeta + "/a.flac", 1); esperar(4000, [&] { return ultima == 1; }); esperar(300);
+      servidor("-STOP"); m.reproducir(carpeta + "/a.mp3", 2); esperar(9000, [&] { return errores > 0; }); comprobar(errores == 1, "avisa que el sonido no responde, una sola vez");
+      servidor("-CONT"); esperar(20000, [&] { return ultima == 2; }); esperar(500); comprobar(ultima == 2 && m.posicionMs() > 100 && vuelve, "cuando vuelve, sigue con la canción pedida");
+      servidor("-STOP"); m.buscar(50); esperar(200); }
+    QElapsedTimer t; t.start(); { Motor m; m.reproducir(carpeta + "/a.flac", 3); esperar(300); } const auto ms = t.elapsed(); servidor("-CONT");
+    comprobar(ms < 9000, QString("aun congelado, el programa se puede cerrar: %1 ms").arg(ms));
 }
 
 static void biblioteca(const QString &carpeta) {
@@ -664,6 +680,28 @@ static void tiposDeArchivo() {
     for (const char *n : {"audio/vnd.rn-realaudio", "audio/x-pn-realaudio", "audio/x-speex", "audio/x-mpegurl"}) comprobar(l.contains(n), QString("declara ") + n);
 }
 
+static void puente() {
+    std::printf("— Conexión con el celular por cable\n");
+    QTemporaryDir t; const QString sys = t.filePath("sys"), dev = t.filePath("dev"), bin = t.filePath("bin"), reg = t.filePath("ordenes");
+    for (const QString &d : {sys, dev + "/001", bin}) QDir().mkpath(d);
+    const auto escribir = [](const QString &r, const QByteArray &b) { QDir().mkpath(QFileInfo(r).absolutePath()); QFile f(r); f.open(QIODevice::WriteOnly); f.write(b); };
+    const QByteArray antes = qgetenv("PATH"); qputenv("LUMO_SYSFS", sys.toUtf8()); qputenv("LUMO_DEVUSB", dev.toUtf8());
+    const auto adb = [&](const QByteArray &lista, int c) { escribir(bin + "/adb", "#!/bin/sh\necho \"$@\" >> " + reg.toUtf8() + "\ncase \"$1\" in devices) printf 'List of devices attached\\n" + lista + "\\n';; *) exit " + QByteArray::number(c) + ";; esac\n"); QFile::setPermissions(bin + "/adb", QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner); };
+    const auto ordenes = [&] { QFile f(reg); f.open(QIODevice::ReadOnly); return QString::fromUtf8(f.readAll()); };
+    qputenv("PATH", bin.toUtf8());
+    PuenteUsb p; p.iniciar(4747); esperar(600);
+    comprobar(p.estado() == PuenteUsb::SinCelular && !PuenteUsb::hayDepuracion(), "sin nada conectado no hace nada");
+    escribir(sys + "/1-2:1.0/bInterfaceClass", "06\n"); escribir(dev + "/001/005", ""); esperar(1800); comprobar(p.estado() == PuenteUsb::SinCelular && ordenes().isEmpty(), "un celular sin depuración no abre adb");
+    const auto conectar = [&](const char *n) { escribir(sys + "/1-2:1.1/bInterfaceClass", "ff\n"); escribir(sys + "/1-2:1.1/bInterfaceSubClass", "42\n"); escribir(sys + "/1-2:1.1/bInterfaceProtocol", "01\n"); escribir(dev + "/001/" + n, ""); };
+    conectar("006"); esperar(4000, [&] { return p.estado() == PuenteUsb::SinPrograma; }); comprobar(p.estado() == PuenteUsb::SinPrograma && p.detalle().contains("android-tools"), "explica qué programa falta: " + p.detalle());
+    adb("ZY22\\tunauthorized", 0); conectar("007"); esperar(4000, [&] { return p.estado() == PuenteUsb::PorAutorizar; }); comprobar(p.estado() == PuenteUsb::PorAutorizar && !ordenes().contains("reverse"), "espera la autorización en el celular");
+    adb("ZY22\\tdevice\\nemulator-5554\\tdevice", 0); esperar(7000, [&] { return p.estado() == PuenteUsb::Listo; }); comprobar(p.estado() == PuenteUsb::Listo && p.celulares() == 1 && ordenes().contains("-s ZY22 reverse tcp:4747 tcp:4747") && !ordenes().contains("emulator"), "al autorizar, abre el camino solo: " + p.detalle());
+    QDir(sys + "/1-2:1.1").removeRecursively(); QFile::remove(dev + "/001/007"); esperar(4000, [&] { return p.estado() == PuenteUsb::SinCelular; }); comprobar(p.estado() == PuenteUsb::SinCelular, "al desconectar lo nota");
+    adb("ZY22\\tdevice", 1); conectar("008"); esperar(4000, [&] { return p.estado() == PuenteUsb::Fallo; }); comprobar(p.estado() == PuenteUsb::Fallo, "si el celular no acepta, lo dice: " + p.detalle());
+    adb("ZY22\\tdevice", 0); esperar(8000, [&] { return p.estado() == PuenteUsb::Listo; }); comprobar(p.estado() == PuenteUsb::Listo, "y lo vuelve a intentar"); p.detener(); esperar(500); comprobar(ordenes().contains("reverse --remove tcp:4747") && p.detalle().isEmpty(), "al dejar de compartir cierra el camino");
+    qputenv("PATH", antes); qunsetenv("LUMO_SYSFS"); qunsetenv("LUMO_DEVUSB");
+}
+
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     const QString c = argc > 1 ? argv[1] : "/tmp/formatos", cual = argc > 2 ? argv[2] : "";
@@ -673,6 +711,7 @@ int main(int argc, char **argv) {
     if (cual.isEmpty() || cual == "biblioteca") biblioteca(c);
     if (cual.isEmpty() || cual == "duplicados") duplicados();
     if (cual.isEmpty() || cual == "cable") cable();
+    if (cual.isEmpty() || cual == "puente") puente();
     if (cual.isEmpty() || cual == "caratulas") caratulas();
     if (cual.isEmpty() || cual == "escuchas") escuchasYSugerencias();
     if (cual.isEmpty() || cual == "tipos") tiposDeArchivo();
@@ -680,6 +719,7 @@ int main(int argc, char **argv) {
     if (cual.isEmpty() || cual == "nombres") nombres();
     if (cual.isEmpty() || cual == "motor") motor(c);
     if (cual.isEmpty() || cual == "maltrato") maltrato(c);
+    if (cual.isEmpty() || cual == "congelado") congelado(c);
     std::printf("\n%d comprobaciones correctas, %d fallas\n", g_bien, g_mal);
     return g_mal ? 1 : 0;
 }

@@ -22,7 +22,9 @@ final class Vidrio {
     private Vidrio() {}
     /** Con ahorro de batería nada se mueve por su cuenta. */
     static boolean quieto;
-    static final int PLAY = 0, PAUSA = 1, ANTERIOR = 2, SIGUIENTE = 3, ALEATORIO = 4, REPETIR = 5, REPETIR_UNA = 6, BAJAR = 7, LISTA = 8, ERROR = 9, ESPERA = 10, MENU = 11, ATRAS = 12, COLA = 13, BUSCAR = 14, DISCO = 15, CERRAR = 16, ADELANTE = 17, AMPLIAR = 18, DETENER = 19, VOLUMEN = 20, MUDO = 21, ECUALIZADOR = 22;
+    static final int PLAY = 0, PAUSA = 1, ANTERIOR = 2, SIGUIENTE = 3, ALEATORIO = 4, REPETIR = 5, REPETIR_UNA = 6, BAJAR = 7, LISTA = 8, ERROR = 9, ESPERA = 10, MENU = 11, ATRAS = 12, COLA = 13, BUSCAR = 14, DISCO = 15, CERRAR = 16, ADELANTE = 17, AMPLIAR = 18, DETENER = 19, VOLUMEN = 20, MUDO = 21, ECUALIZADOR = 22, AJUSTES = 23, CABLE = 24, RED = 25, EQUIPO = 26, PINCEL = 27, BATERIA = 28, SINCRONIZAR = 29, CARPETA = 30, BASURA = 31, TEXTO = 32, NOTA = 33, APAGADO = 34, MANO = 35;
+    /** Otros dibujos de las marcas de una fila, además de los estados de descarga. */
+    static final int MARCA_MAS = -2, MARCA_VACIA = -3, MARCA_PUESTA = -4;
 
     static void icono(Canvas k, int i, RectF r, int color, Paint p) {
         k.save(); k.translate(r.left, r.top); k.scale(r.width() / 24, r.height() / 24);
@@ -49,6 +51,19 @@ final class Vidrio {
             case DETENER: k.drawRoundRect(5.5f, 5.5f, 18.5f, 18.5f, 1.5f, 1.5f, p); break;
             case VOLUMEN: case MUDO: poli(a, 3, 9, 7, 9, 12, 4.5f, 12, 19.5f, 7, 15, 3, 15); k.drawPath(a, p); p.setStyle(Paint.Style.STROKE); a.reset(); if (i == MUDO) { linea(a, 15.5f, 9.5f, 20.5f, 14.5f); linea(a, 20.5f, 9.5f, 15.5f, 14.5f); } else { a.moveTo(15, 9); a.quadTo(17.4f, 12, 15, 15); a.moveTo(17.6f, 6.4f); a.quadTo(22, 12, 17.6f, 17.6f); } k.drawPath(a, p); break;
             case ECUALIZADOR: p.setStyle(Paint.Style.STROKE); linea(a, 6, 4, 6, 20); linea(a, 12, 4, 12, 20); linea(a, 18, 4, 18, 20); k.drawPath(a, p); p.setStyle(Paint.Style.FILL); k.drawCircle(6, 14, 2.6f, p); k.drawCircle(12, 8, 2.6f, p); k.drawCircle(18, 12, 2.6f, p); break;
+            case AJUSTES: p.setStyle(Paint.Style.STROKE); k.drawCircle(12, 12, 3.4f, p); for (int q = 0; q < 8; q++) { double g = q * Math.PI / 4; linea(a, 12 + 6.2f * (float) Math.cos(g), 12 + 6.2f * (float) Math.sin(g), 12 + 8.8f * (float) Math.cos(g), 12 + 8.8f * (float) Math.sin(g)); } k.drawCircle(12, 12, 6.2f, p); k.drawPath(a, p); break;
+            case CABLE: p.setStyle(Paint.Style.STROKE); linea(a, 12, 20, 12, 5); linea(a, 9.5f, 7, 12, 3.8f, 14.5f, 7); linea(a, 12, 16, 7, 13, 7, 10.5f); linea(a, 12, 13.5f, 17, 11, 17, 8.5f); k.drawPath(a, p); p.setStyle(Paint.Style.FILL); k.drawCircle(12, 20, 2.2f, p); k.drawCircle(7, 9.5f, 1.8f, p); k.drawRect(15.4f, 5.8f, 18.6f, 9, p); break;
+            case RED: p.setStyle(Paint.Style.STROKE); a.moveTo(3.5f, 10); a.quadTo(12, 2.5f, 20.5f, 10); a.moveTo(6.8f, 13.6f); a.quadTo(12, 9, 17.2f, 13.6f); k.drawPath(a, p); p.setStyle(Paint.Style.FILL); k.drawCircle(12, 18, 2.2f, p); break;
+            case EQUIPO: p.setStyle(Paint.Style.STROKE); k.drawRoundRect(3, 4, 21, 16, 1.6f, 1.6f, p); linea(a, 9, 20, 15, 20); linea(a, 12, 16, 12, 20); k.drawPath(a, p); break;
+            case PINCEL: p.setStyle(Paint.Style.STROKE); linea(a, 20, 4, 11, 13); k.drawPath(a, p); p.setStyle(Paint.Style.FILL); a.reset(); a.moveTo(10.5f, 12); a.quadTo(13.5f, 14, 11.5f, 17); a.quadTo(9, 21, 3.5f, 19.5f); a.quadTo(6.5f, 18, 6.5f, 15.5f); a.quadTo(7, 12, 10.5f, 12); a.close(); k.drawPath(a, p); break;
+            case BATERIA: p.setStyle(Paint.Style.STROKE); k.drawRoundRect(3, 7.5f, 18.5f, 16.5f, 2, 2, p); linea(a, 21, 10.5f, 21, 13.5f); k.drawPath(a, p); p.setStyle(Paint.Style.FILL); k.drawRect(5.5f, 10, 11.5f, 14, p); break;
+            case SINCRONIZAR: p.setStyle(Paint.Style.STROKE); a.moveTo(19, 10); a.quadTo(17, 5, 12, 5); a.quadTo(7.5f, 5, 5.5f, 9); a.moveTo(5, 14); a.quadTo(7, 19, 12, 19); a.quadTo(16.5f, 19, 18.5f, 15); linea(a, 19.8f, 5, 19.2f, 10.2f, 14.2f, 9.8f); linea(a, 4.2f, 19, 4.8f, 13.8f, 9.8f, 14.2f); k.drawPath(a, p); break;
+            case CARPETA: p.setStyle(Paint.Style.STROKE); poli(a, 3, 19, 3, 5, 9, 5, 11, 8, 21, 8, 21, 19); k.drawPath(a, p); break;
+            case BASURA: p.setStyle(Paint.Style.STROKE); linea(a, 4, 7, 20, 7); linea(a, 9, 7, 9.6f, 4, 14.4f, 4, 15, 7); linea(a, 6, 7, 7, 20, 17, 20, 18, 7); linea(a, 10, 11, 10.3f, 16); linea(a, 14, 11, 13.7f, 16); k.drawPath(a, p); break;
+            case TEXTO: p.setStyle(Paint.Style.STROKE); k.drawRoundRect(5, 3, 19, 21, 1.6f, 1.6f, p); linea(a, 8.5f, 8, 15.5f, 8); linea(a, 8.5f, 12, 15.5f, 12); linea(a, 8.5f, 16, 13, 16); k.drawPath(a, p); break;
+            case NOTA: k.drawOval(4.5f, 15, 11.5f, 20.4f, p); k.drawRect(9.6f, 4.5f, 11.5f, 17.5f, p); a.moveTo(9.6f, 3.6f); a.quadTo(17, 6, 17.5f, 12); a.quadTo(15, 8.5f, 9.6f, 9); a.close(); k.drawPath(a, p); break;
+            case APAGADO: p.setStyle(Paint.Style.STROKE); a.moveTo(8, 6.2f); a.quadTo(4, 8.5f, 4, 13); a.quadTo(4, 20.5f, 12, 20.5f); a.quadTo(20, 20.5f, 20, 13); a.quadTo(20, 8.5f, 16, 6.2f); linea(a, 12, 3.5f, 12, 11.5f); k.drawPath(a, p); break;
+            case MANO: p.setStyle(Paint.Style.STROKE); k.drawCircle(12, 12, 8.8f, p); linea(a, 12, 11, 12, 16.5f); k.drawPath(a, p); p.setStyle(Paint.Style.FILL); k.drawCircle(12, 7.6f, 1.4f, p); break;
             case CERRAR: p.setStyle(Paint.Style.STROKE); linea(a, 6, 6, 18, 18); linea(a, 18, 6, 6, 18); k.drawPath(a, p); break;
         }
         k.restore();
@@ -113,13 +128,17 @@ final class Vidrio {
     static class Marca extends View {
         private int estado = -1, por; private final Paint p = new Paint(); private final RectF r = new RectF();
         Marca(Context c) { super(c); setClickable(true); }
-        void poner(int e, int porcentaje) { if (e != estado || porcentaje != por) { estado = e; por = porcentaje; setContentDescription(e == Base.LISTA ? "Ya está en este celular" : e == Base.PENDIENTE ? "En espera" : e == Base.BAJANDO ? "Descargando" : e == Base.FALLIDA ? "Reintentar la descarga" : "Descargar"); invalidate(); } }
+        void poner(int e, int porcentaje) { if (e != estado || porcentaje != por) { estado = e; por = porcentaje; setContentDescription(e == MARCA_MAS ? "Opciones" : e == MARCA_VACIA ? "Sin elegir" : e == MARCA_PUESTA ? "Elegido" : e == Base.LISTA ? "Ya está en este celular" : e == Base.PENDIENTE ? "En espera" : e == Base.BAJANDO ? "Descargando" : e == Base.FALLIDA ? "Reintentar la descarga" : "Descargar"); invalidate(); } }
         @Override protected void onDraw(Canvas k) {
             float cx = getWidth() / 2f, cy = getHeight() / 2f, d = getResources().getDisplayMetrics().density, q = 10 * d;
             r.set(cx - q, cy - q, cx + q, cy + q);
             if (estado == Base.BAJANDO) {
                 p.reset(); p.setAntiAlias(true); p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2.5f * d); p.setColor(Tono.alfa(Tono.t.tenue, 90)); k.drawOval(r, p); p.setColor(Tono.t.marca); k.drawArc(r, -90, 3.6f * por, false, p);
-            } else icono(k, estado == Base.LISTA ? LISTA : estado == Base.PENDIENTE ? ESPERA : estado == Base.FALLIDA ? ERROR : BAJAR, r, estado == Base.LISTA ? Tono.t.marca : estado == Base.FALLIDA ? 0xffff7a6b : Tono.t.tenue, p);
+            } else if (estado == MARCA_VACIA || estado == MARCA_PUESTA) {
+                Tono t = Tono.t; r.inset(-d, -d);
+                p.reset(); p.setAntiAlias(true); p.setColor(t.tenue); k.drawRoundRect(r, 5 * d, 5 * d, p); r.inset(1.2f * d, 1.2f * d); p.setColor(t.ledFondo); k.drawRoundRect(r, 4 * d, 4 * d, p);
+                if (estado == MARCA_PUESTA) { p.setShader(new LinearGradient(0, r.top, 0, r.bottom, Tono.mezcla(t.acento, 0xffffffff, 0.4f), t.acento, Shader.TileMode.CLAMP)); k.drawRoundRect(r, 4 * d, 4 * d, p); r.inset(2.5f * d, 2.5f * d); icono(k, LISTA, r, 0xffffffff, p); }
+            } else icono(k, estado == MARCA_MAS ? MENU : estado == Base.LISTA ? LISTA : estado == Base.PENDIENTE ? ESPERA : estado == Base.FALLIDA ? ERROR : BAJAR, r, estado == Base.LISTA ? Tono.t.marca : estado == Base.FALLIDA ? 0xffff7a6b : Tono.t.tenue, p);
         }
     }
 
@@ -311,5 +330,87 @@ final class Vidrio {
             p.setStyle(Paint.Style.STROKE); p.setStrokeWidth((activa ? 3 : 1) * d); p.setColor(activa ? 0xffffffff : t.filo); k.drawPath(c, p); p.setStyle(Paint.Style.FILL);
             p.setColor(0xffffffff); p.setTextAlign(Paint.Align.CENTER); p.setTextSize(13 * d); if (activa) p.setTypeface(android.graphics.Typeface.DEFAULT_BOLD); k.drawText(t.nombre, w / 2, h - 8 * d, p);
         }
+    }
+
+    /** Interruptor de vidrio: se desliza y se enciende como una luz. */
+    static class Interruptor extends View {
+        interface Cambio { void a(boolean si); }
+        private boolean si; private float f; private final Cambio c; private final Paint p = new Paint(); private final RectF r = new RectF();
+        Interruptor(Context x, boolean si, String nombre, Cambio c) { super(x); this.si = si; f = si ? 1 : 0; this.c = c; setContentDescription(nombre); setClickable(true); setFocusable(true); }
+        boolean activo() { return si; }
+        void alternar() { poner(!si); if (c != null) c.a(si); }
+        void poner(boolean n) {
+            if (n == si) return;
+            si = n; final float fin = n ? 1 : 0;
+            if (quieto || !isShown()) { f = fin; invalidate(); return; }
+            ValueAnimator v = ValueAnimator.ofFloat(f, fin); v.setDuration(160); v.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() { @Override public void onAnimationUpdate(ValueAnimator x) { f = (Float) x.getAnimatedValue(); invalidate(); } }); v.start();
+        }
+        @Override public boolean performClick() { super.performClick(); alternar(); return true; }
+        @Override public void onInitializeAccessibilityNodeInfo(android.view.accessibility.AccessibilityNodeInfo n) { super.onInitializeAccessibilityNodeInfo(n); n.setClassName("android.widget.Switch"); n.setCheckable(true); n.setChecked(si); }
+        @Override protected void onDraw(Canvas k) {
+            Tono t = Tono.t; float d = getResources().getDisplayMetrics().density, w = 50 * d, h = 26 * d, x = (getWidth() - w) / 2, y = (getHeight() - h) / 2, q = t.silueta == 2 ? 6 * d : h / 2;
+            p.reset(); p.setAntiAlias(true); r.set(x, y, x + w, y + h); p.setColor(Tono.alfa(0xffffffff, 60)); r.offset(0, d); k.drawRoundRect(r, q, q, p); r.offset(0, -d); p.setColor(t.borde); k.drawRoundRect(r, q, q, p); r.inset(d, d);
+            p.setShader(new LinearGradient(0, r.top, 0, r.bottom, Tono.mezcla(Tono.mezcla(t.ledFondo, 0xff000000, 0.3f), Tono.mezcla(t.acento, 0xff000000, 0.35f), f), Tono.mezcla(t.ledFondo, t.acento, f), Shader.TileMode.CLAMP)); k.drawRoundRect(r, q, q, p); p.setShader(null);
+            if (f > 0) { p.setColor(Tono.alfa(t.led, (int) (220 * f))); k.drawCircle(x + 13 * d, y + h / 2, 3 * d, p); p.setColor(Tono.alfa(t.led, (int) (70 * f))); k.drawCircle(x + 13 * d, y + h / 2, 6 * d, p); }
+            esfera(k, x + h / 2 + f * (w - h), y + h / 2, h / 2 - d, Tono.mezcla(Tono.mezcla(t.medio, 0xff808890, 0.5f), t.acento, f), 0, p);
+        }
+    }
+
+    /** Varias opciones en una sola píldora partida; la elegida se ilumina. */
+    static class Opciones extends View {
+        interface Cambio { void a(int i); }
+        private final String[] n; private int e; private final Cambio c; private final Paint p = new Paint(); private final RectF r = new RectF();
+        Opciones(Context x, String[] n, int e, Cambio c) { super(x); this.n = n; this.e = e; this.c = c; describir(); setClickable(true); setFocusable(true); }
+        private void describir() { setContentDescription("Opciones: " + android.text.TextUtils.join(", ", n) + ". Elegida: " + n[e]); }
+        @Override public boolean onTouchEvent(MotionEvent v) {
+            if (v.getActionMasked() == MotionEvent.ACTION_UP) { elegir(Math.max(0, Math.min(n.length - 1, (int) (v.getX() * n.length / Math.max(1, getWidth()))))); return true; }
+            return true;
+        }
+        void elegir(int i) { if (i != e) { e = i; describir(); invalidate(); c.a(i); } }
+        @Override public boolean performClick() { super.performClick(); elegir((e + 1) % n.length); return true; } // con teclado o lector de pantalla
+        @Override protected void onDraw(Canvas k) {
+            Tono t = Tono.t; float d = getResources().getDisplayMetrics().density, w = getWidth(), h = getHeight(), q = t.silueta == 2 ? 7 * d : h / 2, a = (w - 4 * d) / n.length;
+            p.reset(); p.setAntiAlias(true); r.set(0, d, w, h); p.setColor(Tono.alfa(0xffffffff, 60)); k.drawRoundRect(r, q, q, p); r.set(0, 0, w, h - d); p.setColor(t.borde); k.drawRoundRect(r, q, q, p); r.inset(d, d); p.setColor(t.ledFondo); k.drawRoundRect(r, q, q, p);
+            Pildora b = new Pildora(t.acento, d); b.setBounds(Math.round(2 * d + e * a), Math.round(2 * d), Math.round(2 * d + (e + 1) * a), Math.round(h - 3 * d)); b.draw(k);
+            p.reset(); p.setAntiAlias(true); p.setTextAlign(Paint.Align.CENTER); p.setTextSize(13 * d);
+            for (int i = 0; i < n.length; i++) { p.setColor(i == e ? 0xffffffff : Tono.alfa(t.led, 200)); p.setTypeface(i == e ? android.graphics.Typeface.DEFAULT_BOLD : android.graphics.Typeface.DEFAULT); k.drawText(corta(n[i], p, a - 10 * d), 2 * d + (i + 0.5f) * a, h / 2 + 4 * d, p); }
+        }
+    }
+
+    /** Medallón con el dibujo de cada ajuste. */
+    static class Medalla extends View {
+        private final int i; private final int color; private final Paint p = new Paint(); private final RectF r = new RectF();
+        Medalla(Context c, int i, int color) { super(c); this.i = i; this.color = color; }
+        @Override protected void onDraw(Canvas k) { float l = Math.min(getWidth(), getHeight()), cx = getWidth() / 2f, cy = getHeight() / 2f, q = l * 0.24f; esfera(k, cx, cy, l * 0.46f, color, 0, p); r.set(cx - q, cy - q, cx + q, cy + q); icono(k, i, r, 0xffffffff, p); }
+    }
+
+    /** Luz de estado: apagada, buscando o encendida. */
+    static class Luz extends View {
+        private int estado = -1; private final Paint p = new Paint();
+        Luz(Context c) { super(c); }
+        void poner(int e) { if (e != estado) { estado = e; invalidate(); } }
+        @Override protected void onDraw(Canvas k) {
+            Tono t = Tono.t; float d = getResources().getDisplayMetrics().density, cx = getWidth() / 2f, cy = getHeight() / 2f, q = 5.5f * d, f = estado == Enlace.CONECTADO ? 1 : estado == Enlace.BUSCANDO ? quieto ? 0.6f : 0.5f + 0.5f * (float) Math.sin(android.os.SystemClock.uptimeMillis() / 160.0) : 0;
+            int c = estado == Enlace.BUSCANDO ? 0xffffb300 : t.led;
+            p.reset(); p.setAntiAlias(true);
+            if (f > 0) { p.setShader(new RadialGradient(cx, cy, q * 2.3f, Tono.alfa(c, (int) (150 * f)), Tono.alfa(c, 0), Shader.TileMode.CLAMP)); k.drawCircle(cx, cy, q * 2.3f, p); p.setShader(null); }
+            p.setColor(Tono.mezcla(Tono.mezcla(t.ledFondo, t.led, 0.25f), c, f)); k.drawCircle(cx, cy, q, p); p.setColor(Tono.alfa(0xffffffff, (int) (50 + 120 * f))); k.drawCircle(cx - q * 0.25f, cy - q * 0.35f, q * 0.35f, p);
+            if (estado == Enlace.BUSCANDO && !quieto && isShown()) postInvalidateDelayed(40);
+        }
+    }
+
+    /** Fondo de pantalla luminosa, para poner textos encima. */
+    static class FondoLed extends Drawable {
+        private final float d; private final Paint p = new Paint(); private final Path c = new Path();
+        FondoLed(float d) { this.d = d; }
+        @Override public void draw(Canvas k) {
+            Tono t = Tono.t; RectF r = new RectF(getBounds()); float q = 9 * d;
+            p.reset(); p.setAntiAlias(true); p.setColor(Tono.alfa(0xffffffff, 60)); contorno(c, r.left, r.top + d, r.right, r.bottom, q, t.silueta); k.drawPath(c, p); p.setColor(t.borde); contorno(c, r.left, r.top, r.right, r.bottom - d, q, t.silueta); k.drawPath(c, p);
+            contorno(c, r.left + d, r.top + d, r.right - d, r.bottom - 2 * d, q, t.silueta); p.setShader(new LinearGradient(0, r.top, 0, r.bottom, Tono.mezcla(t.ledFondo, 0xff000000, 0.35f), Tono.mezcla(t.ledFondo, t.led, 0.14f), Shader.TileMode.CLAMP)); k.drawPath(c, p); p.setShader(null);
+            Path v = new Path(); v.moveTo(r.left, r.top); v.lineTo(r.right, r.top); v.quadTo(r.centerX(), r.top + r.height() * 0.35f, r.left, r.top + r.height() * 0.6f); v.close(); p.setColor(0x14ffffff); k.save(); k.clipPath(c); k.drawPath(v, p); k.restore();
+        }
+        @Override public void setAlpha(int a) { }
+        @Override public void setColorFilter(ColorFilter f) { }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 }

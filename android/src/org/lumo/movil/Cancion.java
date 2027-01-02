@@ -11,6 +11,8 @@ public class Cancion {
     public boolean convertida;
     /** El archivo no lo puso Lumo Móvil: ya estaba en el celular, por ejemplo copiado por cable. */
     public boolean externa;
+    /** La trajo la sincronización, no un pedido suelto. */
+    public boolean sincronizada;
 
     public static Cancion de(JSONObject o) {
         Cancion c = new Cancion();
@@ -25,7 +27,7 @@ public class Cancion {
         c.tamano = o.optLong("tamano");
         c.extension = o.optString("extension", "mp3");
         c.convertida = o.optBoolean("convertida");
-        c.uri = o.optString("uri"); c.externa = o.optBoolean("externa");
+        c.uri = o.optString("uri"); c.externa = o.optBoolean("externa"); c.sincronizada = o.optBoolean("sincronizada");
         c.formato = o.optString("formato"); c.frecuencia = o.optInt("frecuencia"); c.bits = o.optInt("bits"); c.tasa = o.optLong("tasa"); c.canales = o.optInt("canales");
         return c;
     }
@@ -33,7 +35,7 @@ public class Cancion {
     public JSONObject json() {
         try {
             return new JSONObject().put("id", id).put("titulo", titulo).put("artista", artista).put("albumArtista", albumArtista).put("album", album).put("numero", numero).put("disco", disco)
-                .put("duracion", duracion).put("tamano", tamano).put("extension", extension).put("convertida", convertida).put("uri", uri).put("externa", externa)
+                .put("duracion", duracion).put("tamano", tamano).put("extension", extension).put("convertida", convertida).put("uri", uri).put("externa", externa).put("sincronizada", sincronizada)
                 .put("formato", formato).put("frecuencia", frecuencia).put("bits", bits).put("tasa", tasa).put("canales", canales);
         } catch (JSONException e) { throw new IllegalStateException(e); }
     }

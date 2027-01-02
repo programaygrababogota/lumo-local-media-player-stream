@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(lumo VERSION 1.4.0 LANGUAGES C CXX)
+project(lumo VERSION 1.5.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_C_STANDARD 11)
@@ -25,7 +25,7 @@ pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse)
 
 add_library(lumo_nucleo STATIC
   codigo/registro.cpp codigo/decodificador.cpp codigo/motor.cpp codigo/biblioteca.cpp
-  codigo/servidor.cpp codigo/diagnostico.cpp codigo/borrado.cpp codigo/duplicados.cpp codigo/organizador.cpp codigo/corrector.cpp codigo/cable.cpp codigo/portadas.cpp codigo/sugerencias.cpp)
+  codigo/servidor.cpp codigo/diagnostico.cpp codigo/borrado.cpp codigo/duplicados.cpp codigo/organizador.cpp codigo/corrector.cpp codigo/cable.cpp codigo/portadas.cpp codigo/usb.cpp codigo/sugerencias.cpp)
 target_include_directories(lumo_nucleo PUBLIC codigo)
 target_link_libraries(lumo_nucleo PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::Sql Qt6::DBus PkgConfig::AV PkgConfig::PULSE)
 target_compile_options(lumo_nucleo PUBLIC -Wall -Wextra)

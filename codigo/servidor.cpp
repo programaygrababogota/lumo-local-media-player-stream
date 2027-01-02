@@ -11,6 +11,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMessageAuthenticationCode>
 #include <QNetworkInterface>
 #include <QProcess>
 #include <malloc.h>
@@ -213,6 +214,7 @@ private:
     void atender(const Peticion &p) {
         if (p.camino == "/api/emparejar") { if (p.metodo != "POST") return fallo(405, "Método no permitido"); return emparejar(p); }
         if (p.camino == "/" || p.camino == "/lumo-movil.apk") return portada(p);
+        if (p.camino == "/api/hola") return hola(p);
         const qint64 disp = dispositivo(p);
         if (!disp) return fallo(401, "Este dispositivo no está emparejado");
         if (p.camino == "/api/coincidencias") { if (p.metodo != "POST") return fallo(405, "Método no permitido"); return coincidencias(p); }
@@ -339,6 +341,17 @@ private:
         json({{"biblioteca", b.identidad()}, {"encontradas", r}});
     }
 
+    // El celular comprueba con quién habla antes de mostrar su llave: solo el computador emparejado puede firmar el reto.
+    void hola(const Peticion &p) {
+        QJsonObject o{{"programa", "lumo"}, {"nombre", m_srv->nombreEquipo()}, {"puerto", m_srv->m_puerto}, {"version", LUMO_VERSION}};
+        const QByteArray quien = QByteArray::fromHex(valor(p, "quien").toLatin1()), reto = QByteArray::fromHex(valor(p, "reto").toLatin1());
+        if (quien.size() == 32 && reto.size() >= 16 && reto.size() <= 64) {
+            const QByteArray h = m_srv->m_bib->huellaPorResumen(quien);
+            o["conocido"] = !h.isEmpty();
+            if (!h.isEmpty()) o["firma"] = QString::fromLatin1(QMessageAuthenticationCode::hash(reto, h, QCryptographicHash::Sha256).toHex());
+        }
+        json(o);
+    }
     void emparejar(const Peticion &p) {
         const QJsonObject o = QJsonDocument::fromJson(p.cuerpo).object();
         if (m_srv->m_codigo.isEmpty()) return fallo(403, "El emparejamiento está cerrado. Ábrelo en Lumo, en la página «Mi celular»");

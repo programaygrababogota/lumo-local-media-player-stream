@@ -23,10 +23,13 @@ import java.net.HttpURLConnection;
 public class Descargas extends Service {
     static volatile long actual; static volatile int porcentaje;
     private volatile boolean parar;
+    private static volatile boolean alto; // se pasó al modo sin conexión: lo que falte queda en espera
+    static void parar() { alto = true; }
     private Thread hilo;
     private long ultimoAviso;
 
     static void iniciar(Context c) {
+        alto = false;
         try { c.startForegroundService(new Intent(c, Descargas.class)); }
         catch (RuntimeException e) { Errores.anotar("Inicio de descargas", e); Aplicacion.yo.avisar(2, "Android no permitió iniciar las descargas; abre la aplicación e inténtalo de nuevo"); }
     }
@@ -70,19 +73,20 @@ public class Descargas extends Service {
         Base b = Aplicacion.yo.base;
         int bien = 0, mal = 0, sinRed = 0;
         try {
-            for (Base.Descarga d; !parar && (d = b.siguiente()) != null; ) {
+            for (Base.Descarga d; !parar && !alto && (d = b.siguiente()) != null; ) {
                 Cancion c = d.c;
+                if (!Aplicacion.yo.cliente.permitido()) break;
                 actual = c.id; porcentaje = 0;
                 b.cambiar(c, Base.BAJANDO, null);
                 avisar(c, 0, true);
                 try { bajar(c); b.cambiar(c, Base.LISTA, null); bien++; sinRed = 0; }
                 catch (ErrorRed e) {
-                    if (parar) { b.cambiar(c, Base.PENDIENTE, null); break; }
+                    if (parar || alto) { b.cambiar(c, Base.PENDIENTE, null); break; }
                     // Si el computador no aparece se detiene todo y queda pendiente, en vez de marcar cada canción como fallida.
                     if (e.codigo == 0 || e.codigo == 401) { b.cambiar(c, Base.PENDIENTE, null); if (e.codigo == 401 || ++sinRed >= 3) { Aplicacion.yo.avisar(2, "Descargas en espera: " + e.getMessage()); break; } Thread.sleep(3000L * sinRed); continue; }
                     b.cambiar(c, Base.FALLIDA, e.getMessage()); mal++;
                 } catch (IOException | RuntimeException e) {
-                    if (parar) { b.cambiar(c, Base.PENDIENTE, null); break; }
+                    if (parar || alto) { b.cambiar(c, Base.PENDIENTE, null); break; }
                     Errores.anotar("Descarga de " + c.titulo, e);
                     b.cambiar(c, Base.FALLIDA, Errores.explicar(e)); mal++;
                     if (String.valueOf(e.getMessage()).contains("ENOSPC")) { Aplicacion.yo.avisar(2, "No queda espacio en el celular"); break; }
@@ -97,7 +101,7 @@ public class Descargas extends Service {
             final int bi = bien, ma = mal;
             Aplicacion.yo.principal.post(new Runnable() { @Override public void run() {
                 hilo = null;
-                if (!parar && Aplicacion.yo.base.contar(Base.PENDIENTE) > 0 && bi > 0) { onStartCommand(null, 0, 0); return; } // llegaron más mientras terminaba
+                if (!parar && !alto && Aplicacion.yo.base.contar(Base.PENDIENTE) > 0 && bi > 0) { onStartCommand(null, 0, 0); return; } // llegaron más mientras terminaba
                 if (bi + ma > 0) Aplicacion.yo.avisar(2, bi + (bi == 1 ? " canción descargada" : " canciones descargadas") + (ma > 0 ? ", " + ma + " con errores" : ""));
                 Aplicacion.yo.avisar(1, null);
                 terminar();
@@ -133,7 +137,7 @@ public class Descargas extends Service {
                         total = escrito + l;
                         try (InputStream i = h.getInputStream()) {
                             for (int n; (n = i.read(t)) > 0; ) {
-                                if (parar) throw new ErrorRed("Descarga detenida", 0);
+                                if (parar || alto) throw new ErrorRed("Descarga detenida", 0);
                                 try { o.write(t, 0, n); } catch (IOException e) { throw new EscrituraFallida(e); }
                                 escrito += n;
                                 avisar(c, total > 0 ? (int) (escrito * 100 / total) : 0, false);
@@ -144,7 +148,7 @@ public class Descargas extends Service {
                     } catch (EscrituraFallida e) { throw e; }
                     catch (IOException e) {
                         // Un corte de red se reanuda desde donde iba, hasta cinco veces.
-                        if (parar || e instanceof ErrorRed && ((ErrorRed) e).codigo != 0 || ++intento >= 5) throw e;
+                        if (parar || alto || e instanceof ErrorRed && ((ErrorRed) e).codigo != 0 || ++intento >= 5) throw e;
                         cl.olvidarConexion();
                         try { Thread.sleep(1000L * intento); } catch (InterruptedException x) { throw e; }
                     } finally { if (h != null) h.disconnect(); }

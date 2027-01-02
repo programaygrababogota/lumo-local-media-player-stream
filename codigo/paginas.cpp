@@ -478,13 +478,15 @@ PaginaCelular::PaginaCelular(Controlador *c, QWidget *p) : Pagina(c, p) {
     auto *iz = new QVBoxLayout, *de = new QVBoxLayout; l->addLayout(iz, 1); l->addLayout(de, 1);
     iz->setSpacing(8); de->setSpacing(8);
     iz->addWidget(rotulo("Mi celular", "titulo", w));
-    iz->addWidget(rotulo("Oye tu biblioteca desde el celular o descarga canciones, álbumes y artistas completos, sin cable.", "tenue", w));
+    iz->addWidget(rotulo("Oye tu biblioteca desde el celular o descarga canciones, álbumes y artistas completos, por la red o por el cable.", "tenue", w));
     m_act = new QCheckBox("Compartir mi música con el celular", w); iz->addWidget(m_act);
     m_est = rotulo({}, "", w); iz->addWidget(m_est);
     m_dir = rotulo({}, "", w); m_dir->setTextInteractionFlags(Qt::TextSelectableByMouse); iz->addWidget(m_dir);
+    m_usb = rotulo({}, "", w); iz->addWidget(m_usb); m_usb->hide();
+    connect(&c->puente, &PuenteUsb::cambio, this, [this] { const QString t = m_c->puente.detalle(); m_usb->setText(t); m_usb->setVisible(!t.isEmpty()); });
     m_ult = rotulo({}, "tenue", w); iz->addWidget(m_ult);
     iz->addSpacing(8);
-    iz->addWidget(rotulo("Copiar por cable", "titulo", w));
+    iz->addWidget(rotulo("Copiar archivos por cable", "titulo", w));
     m_cable = rotulo({}, "", w); iz->addWidget(m_cable);
     m_barra = new QProgressBar(w); m_barra->setTextVisible(false); m_barra->setRange(0, 1000); iz->addWidget(m_barra);
     auto *fc = new QHBoxLayout; m_todo = boton("Copiar toda la música…", w); m_alto = boton("Detener", w); fc->addWidget(m_todo); fc->addWidget(m_alto); fc->addStretch(); iz->addLayout(fc);
@@ -495,7 +497,7 @@ PaginaCelular::PaginaCelular(Controlador *c, QWidget *p) : Pagina(c, p) {
     de->addWidget(rotulo("Emparejar", "titulo", w));
     m_cod = new CodigoLuminoso(w); m_cod->setFixedHeight(74); de->addWidget(m_cod);
     m_emp = boton("Generar un código", w); de->addWidget(m_emp, 0, Qt::AlignLeft);
-    de->addWidget(rotulo("1. Instala la aplicación: con el celular en la misma red, abre en su navegador la primera dirección de la izquierda.\n2. Abre Lumo Móvil y elige este computador.\n3. Escribe el código. Sirve una sola vez y vence a los cinco minutos.", "", w));
+    de->addWidget(rotulo("1. Instala la aplicación: con el celular en la misma red, abre en su navegador la primera dirección de la izquierda.\n2. Abre Lumo Móvil, pulsa «Conectar» y elige este computador.\n3. Escribe el código. Sirve una sola vez y vence a los cinco minutos.", "", w));
     de->addSpacing(8);
     de->addWidget(rotulo("Fuera de la casa", "titulo", w));
     de->addWidget(rotulo("Instala una red privada virtual, como Tailscale, en el computador y en el celular. La aplicación usará esa dirección sola cuando no estés en tu red. Lumo no acepta conexiones desde internet abierta, así que no hace falta abrir puertos en el módem.", "", w));

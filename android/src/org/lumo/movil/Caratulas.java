@@ -43,6 +43,8 @@ class Caratulas {
         }
         memoria.evictAll();
     }
+    /** Al conectarse se vuelven a pedir las que no estaban. */
+    void reintentar() { sinImagen.clear(); }
     Bitmap ya(long id) { return memoria.get(id); }
     /** Solo desde el hilo principal. */
     void pedir(final long id, Entrega e) {
@@ -62,14 +64,14 @@ class Caratulas {
     }
     /** La imagen que trae el propio archivo, si está en el celular. */
     private Bitmap propia(long id) {
-        Cancion c = Aplicacion.yo.base.descargada(id);
-        if (c == null) return null;
-        try { return Aplicacion.yo.getContentResolver().loadThumbnail(android.net.Uri.parse(c.uri), new android.util.Size(512, 512), null); } catch (IOException | RuntimeException e) { return null; }
+        Cancion c = Coleccion.ajena(id) ? null : Aplicacion.yo.base.descargada(id);
+        if (c == null && !Coleccion.ajena(id)) return null;
+        try { return Aplicacion.yo.getContentResolver().loadThumbnail(c == null ? Coleccion.direccion(id) : android.net.Uri.parse(c.uri), new android.util.Size(512, 512), null); } catch (IOException | RuntimeException e) { return null; }
     }
     private Bitmap cargar(long id) {
         File f = new File(carpeta, id + ".jpg");
         if (f.exists()) { Bitmap b = BitmapFactory.decodeFile(f.getPath()); if (b != null) { f.setLastModified(System.currentTimeMillis()); return b; } f.delete(); }
-        if (id < 0) return null; // de otra biblioteca: solo existe aquí
+        if (id < 0 || !Aplicacion.yo.cliente.permitido()) return propia(id); // solo existe aquí, o no hay conexión
         HttpURLConnection c = null;
         try {
             Cliente cl = Aplicacion.yo.cliente;

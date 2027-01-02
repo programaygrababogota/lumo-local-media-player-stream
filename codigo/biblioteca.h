@@ -74,6 +74,7 @@ public:
     struct Dispositivo { qint64 id; QString nombre, ultimo; };
     void agregarDispositivo(const QString &nombre, const QByteArray &huella);
     qint64 dispositivoPorHuella(const QByteArray &huella) const;
+    QByteArray huellaPorResumen(const QByteArray &resumen) const; // resumen: SHA-256 de la huella; no la revela
     void tocarDispositivo(qint64 id);
     QVector<Dispositivo> dispositivos() const;
     void quitarDispositivo(qint64 id);

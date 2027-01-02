@@ -404,6 +404,12 @@ qint64 Biblioteca::registrarSuelto(const QString &r) {
 
 void Biblioteca::agregarDispositivo(const QString &n, const QByteArray &h) { QSqlQuery q(m_db); correr(q, "INSERT INTO dispositivos(nombre,huella,ultimo) VALUES(?,?,?)", {n, h, QDateTime::currentDateTime().toString("dd/MM/yyyy HH:mm")}); }
 qint64 Biblioteca::dispositivoPorHuella(const QByteArray &h) const { return consultarIds("SELECT id FROM dispositivos WHERE huella=?", {h}).value(0); }
+QByteArray Biblioteca::huellaPorResumen(const QByteArray &r) const {
+    QSqlQuery q(m_db);
+    correr(q, "SELECT huella FROM dispositivos");
+    while (q.next()) if (const QByteArray h = q.value(0).toByteArray(); QCryptographicHash::hash(h, QCryptographicHash::Sha256) == r) return h;
+    return {};
+}
 void Biblioteca::tocarDispositivo(qint64 id) { QSqlQuery q(m_db); correr(q, "UPDATE dispositivos SET ultimo=? WHERE id=?", {QDateTime::currentDateTime().toString("dd/MM/yyyy HH:mm"), id}); }
 QVector<Biblioteca::Dispositivo> Biblioteca::dispositivos() const {
     QSqlQuery q(m_db);

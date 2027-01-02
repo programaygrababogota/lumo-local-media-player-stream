@@ -179,6 +179,27 @@ std::array<float, MAX_CANALES> Motor::niveles() {
 static void cbContexto(pa_context *, void *yo) { pa_threaded_mainloop_signal(static_cast<pa_threaded_mainloop *>(yo), 0); }
 static void cbFlujo(pa_stream *, void *yo) { pa_threaded_mainloop_signal(static_cast<pa_threaded_mainloop *>(yo), 0); }
 
+// Un servidor congelado no avisa nada. Pasado el plazo se corta la conexión, y el hilo sigue como si se hubiera caído.
+// Se usa con el cerrojo del bucle puesto.
+class Plazo {
+public:
+    Plazo(pa_threaded_mainloop *b, pa_context *c) : m_b(b), m_c(c), m_e(pa_context_rttime_new(c, pa_rtclock_now() + 6 * PA_USEC_PER_SEC, [](pa_mainloop_api *, pa_time_event *, const timeval *, void *u) {
+        auto *p = static_cast<Plazo *>(u); p->m_vencido = true; pa_threaded_mainloop_signal(p->m_b, 0);
+    }, this)) {}
+    ~Plazo() { if (m_e) pa_threaded_mainloop_get_api(m_b)->time_free(m_e); }
+    Plazo(const Plazo &) = delete;
+    Plazo &operator=(const Plazo &) = delete;
+    bool esperar() {
+        if (!m_vencido) pa_threaded_mainloop_wait(m_b);
+        if (!m_vencido) return true;
+        Registro::aviso("Salida de audio", "El servidor de sonido no responde");
+        pa_context_disconnect(m_c);
+        return false;
+    }
+private:
+    pa_threaded_mainloop *m_b; pa_context *m_c; bool m_vencido = false; pa_time_event *m_e;
+};
+
 bool Motor::conectar() {
     if (m_ctx && !m_roto) {
         Cerrojo c(m_bucle);
@@ -201,11 +222,11 @@ bool Motor::conectar() {
     bool listo = false;
     {
         Cerrojo c(m_bucle);
+        Plazo plazo(m_bucle, m_ctx);
         for (;;) {
             const auto e = pa_context_get_state(m_ctx);
             if (e == PA_CONTEXT_READY) { listo = true; break; }
-            if (!PA_CONTEXT_IS_GOOD(e)) break;
-            pa_threaded_mainloop_wait(m_bucle);
+            if (!PA_CONTEXT_IS_GOOD(e) || !plazo.esperar()) break;
         }
     }
     if (!listo) desconectar();
@@ -233,7 +254,9 @@ static void cbExito(pa_stream *, int, void *b) { pa_threaded_mainloop_signal(sta
 
 static void esperar(pa_threaded_mainloop *b, pa_context *ctx, pa_operation *o) {
     if (!o) return;
-    while (pa_operation_get_state(o) == PA_OPERATION_RUNNING && PA_CONTEXT_IS_GOOD(pa_context_get_state(ctx))) pa_threaded_mainloop_wait(b);
+    Plazo plazo(b, ctx);
+    while (pa_operation_get_state(o) == PA_OPERATION_RUNNING && PA_CONTEXT_IS_GOOD(pa_context_get_state(ctx)) && plazo.esperar()) {}
+    if (pa_operation_get_state(o) == PA_OPERATION_RUNNING) pa_operation_cancel(o);
     pa_operation_unref(o);
 }
 
@@ -328,11 +351,11 @@ bool Motor::abrirFlujo(int canales) {
         const auto op = pa_stream_flags_t(PA_STREAM_START_CORKED | PA_STREAM_INTERPOLATE_TIMING | PA_STREAM_AUTO_TIMING_UPDATE | PA_STREAM_ADJUST_LATENCY);
         const char *d = dispositivo.isEmpty() || intento ? nullptr : dispositivo.constData();
         if (pa_stream_connect_playback(m_flujo, d, &ba, op, nullptr, nullptr) >= 0) {
+            Plazo plazo(m_bucle, m_ctx);
             for (;;) {
                 const auto e = pa_stream_get_state(m_flujo);
                 if (e == PA_STREAM_READY) { ok = true; break; }
-                if (!PA_STREAM_IS_GOOD(e)) break;
-                pa_threaded_mainloop_wait(m_bucle);
+                if (!PA_STREAM_IS_GOOD(e) || !plazo.esperar()) break;
             }
         }
         if (!ok) {

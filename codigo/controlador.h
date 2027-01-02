@@ -10,6 +10,7 @@
 #include "organizador.h"
 #include "portadas.h"
 #include "servidor.h"
+#include "usb.h"
 #include <QSettings>
 #include <memory>
 
@@ -30,6 +31,7 @@ public:
     Organizador organizador;
     Corrector corrector;
     QSettings ajustes;
+    PuenteUsb puente;
     Servidor *servidor; // vive en su propio hilo
 
     void reproducirIds(const QVector<qint64> &ids, int indice);

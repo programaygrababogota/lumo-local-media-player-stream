@@ -3,6 +3,7 @@
 #include "diagnostico.h"
 #include "mpris.h"
 #include "registro.h"
+#include "usb.h"
 #include "ventana.h"
 #include <QApplication>
 #include <QDir>
@@ -66,6 +67,9 @@ static int soloServidor(QCoreApplication &app, const QString &base, int puerto) 
     });
     QObject::connect(&s, &Servidor::codigo, &app, [&](const QString &c) { if (!c.isEmpty()) decir("Código para emparejar un celular (vence en cinco minutos): " + c); });
     QObject::connect(&s, &Servidor::actividad, &app, [&](const QString &t) { decir("Enviando: " + t); });
+    PuenteUsb pu;
+    QObject::connect(&s, &Servidor::estado, &app, [&](bool a, const QString &d) { if (a) pu.iniciar(d.toInt()); });
+    QObject::connect(&pu, &PuenteUsb::cambio, &app, [&] { if (pu.estado() != PuenteUsb::SinCelular && !pu.detalle().isEmpty()) decir(pu.detalle()); });
     s.iniciar(puerto);
     if (!salida) s.abrirEmparejamiento();
     Explorador e(base);

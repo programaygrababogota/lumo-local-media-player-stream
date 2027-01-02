@@ -175,7 +175,7 @@ public class Reproductor extends Service implements AudioManager.OnAudioFocusCha
 
     /** Resuelve de dónde sale el audio: la copia descargada o el computador. */
     private void abrir(final Cancion c, final MediaPlayer m, final long mio, final Runnable preparado, final Runnable fallo) {
-        final Cancion local = Aplicacion.yo.base.descargada(c.id);
+        final Cancion local = Coleccion.ajena(c.id) ? c : Aplicacion.yo.base.descargada(c.id);
         try { if (sesionSonido > 0) m.setAudioSessionId(sesionSonido); } catch (RuntimeException e) { Errores.anotar("Sesión de sonido", e); }
         m.setAudioAttributes(atributos());
         m.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
@@ -185,6 +185,7 @@ public class Reproductor extends Service implements AudioManager.OnAudioFocusCha
                     Uri u = Uri.parse(local.uri);
                     try (android.os.ParcelFileDescriptor p = getContentResolver().openFileDescriptor(u, "r")) { if (p != null) return u; }
                     catch (IOException | RuntimeException e) { Aplicacion.yo.base.quitar(c.id); } // la borraron por fuera: se usa la del computador
+                    if (local == c) throw new IOException("La canción ya no está en el celular");
                 }
                 Cliente cl = Aplicacion.yo.cliente;
                 cl.conectar(); // decide primero si se está dentro o fuera de la casa
@@ -201,7 +202,12 @@ public class Reproductor extends Service implements AudioManager.OnAudioFocusCha
             }
             @Override public void fallo(Throwable e) {
                 if (mio != turno) return;
-                Errores.anotar("No se pudo abrir " + c.titulo, e);
+                if (!(e instanceof ErrorRed) || Aplicacion.yo.cliente.permitido()) Errores.anotar("No se pudo abrir " + c.titulo, e);
+                if (m == mp && e instanceof ErrorRed && !Aplicacion.yo.cliente.permitido()) { // sin conexión: se busca en la cola una que sí esté aquí
+                    int n = otraDelCelular();
+                    if (n >= 0) { Aplicacion.yo.avisar(2, "«" + c.titulo + "» no está en este celular: se pasa a la siguiente que sí"); indice = n; sonar(0); return; }
+                    quiereSonar = false; actualizar(); Aplicacion.yo.avisar(2, "«" + c.titulo + "» no está en este celular. Conéctate a tu computador para oírla"); return;
+                }
                 if (e instanceof ErrorRed && ((ErrorRed) e).codigo <= 0 && m == mp) { // sin computador: no tiene sentido saltar toda la cola
                     quiereSonar = false; actualizar(); Aplicacion.yo.avisar(2, e.getMessage()); return;
                 }
@@ -260,6 +266,10 @@ public class Reproductor extends Service implements AudioManager.OnAudioFocusCha
     private long ultima;
     private long posicionSegura() { return ultima; }
 
+    private int otraDelCelular() {
+        for (int k = 1; k < cola.size(); k++) { int i = indice + k; if (i >= cola.size()) { if (repetir != TODO) return -1; i %= cola.size(); } if (Aplicacion.yo.enCelular(cola.get(i))) return i; }
+        return -1;
+    }
     private int proximo(boolean automatico) {
         if (cola.isEmpty()) return -1;
         if (automatico && repetir == UNA) return indice;

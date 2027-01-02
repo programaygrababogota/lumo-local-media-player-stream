@@ -26,24 +26,29 @@ public class PruebaCliente {
             ok(!eq.isEmpty() && eq.get(0).puerto == 4747, "detección automática en la red: " + eq.size());
             final String host = eq.isEmpty() ? "127.0.0.1" : eq.get(0).host;
             Cliente c = new Cliente();
+            ok(falla(() -> c.conectar()).getMessage().contains("sin conexión"), "de fábrica, sin conexión"); c.permitir(true);
             ok(falla(() -> c.consultar("/api/estado")) != null, "sin emparejar no se conecta");
-            Cliente intruso = new Cliente();
-            intruso.cargar("{\"nombre\":\"x\",\"llave\":\"" + "0".repeat(64) + "\",\"puerto\":4747,\"direcciones\":[{\"direccion\":\"127.0.0.1\"}]}");
+            Cliente intruso = new Cliente(); intruso.permitir(true);
+            intruso.cargar("{\"nombre\":\"" + InetAddress.getLocalHost().getHostName() + "\",\"llave\":\"" + "0".repeat(64) + "\",\"puerto\":4747,\"direcciones\":[{\"direccion\":\"127.0.0.1\"}]}");
             ErrorRed e = falla(() -> intruso.consultar("/api/artistas?")); ok(e != null && e.codigo == 401, "llave inventada rechazada: " + (e == null ? "" : e.getMessage()));
             e = falla(() -> { c.emparejar(host, 4747, codigo.equals("000000") ? "111111" : "000000", "Prueba"); return 0; }); ok(e != null && e.codigo == 403, "código incorrecto: " + (e == null ? "" : e.getMessage()));
             c.emparejar(host, 4747, codigo, "Samsung de prueba ñ");
             ok(c.emparejado() && c.llave().length() == 64, "emparejado con " + c.nombre());
             e = falla(() -> { new Cliente().emparejar(host, 4747, codigo, "Otro"); return 0; }); ok(e != null && e.codigo == 403, "el código sirve una sola vez");
-            Cliente c2 = new Cliente(); c2.cargar(c.guardar());
+            Cliente c2 = new Cliente(); c2.permitir(true); c2.cargar(c.guardar());
             JSONObject est = c2.consultar("/api/estado"); ok(est.getInt("canciones") > 0, "sesión recuperada; canciones: " + est.getInt("canciones"));
             // una dirección muerta delante no impide conectar
             JSONObject perfil = new JSONObject(c.guardar()); JSONArray d = new JSONArray().put(new JSONObject().put("direccion", "192.0.2.77")); for (int i = 0; i < perfil.getJSONArray("direcciones").length(); i++) d.put(perfil.getJSONArray("direcciones").get(i)); perfil.put("direcciones", d);
-            Cliente c3 = new Cliente(); c3.cargar(perfil.toString()); long t0 = System.currentTimeMillis(); c3.consultar("/api/estado"); ok(System.currentTimeMillis() - t0 < 1500, "elige la dirección que responde en " + (System.currentTimeMillis() - t0) + " ms");
+            Cliente c3 = new Cliente(); c3.permitir(true); c3.cargar(perfil.toString()); long t0 = System.currentTimeMillis(); c3.consultar("/api/estado"); ok(System.currentTimeMillis() - t0 < 1500, "elige la dirección que responde en " + (System.currentTimeMillis() - t0) + " ms");
             JSONObject bo = c.borradas(0); JSONArray lb = bo.getJSONArray("borradas");
             ok(bo.getString("biblioteca").length() == 32 && bo.getString("biblioteca").equals(est.getString("biblioteca")) && (lb.length() == 0 || bo.getLong("ultimo") == lb.getJSONObject(lb.length() - 1).getLong("n")), "lista de canciones borradas: " + lb.length() + (lb.length() == 0 ? "" : ", la primera " + lb.getJSONObject(0)));
             ok(c.borradas(bo.getLong("ultimo")).getJSONArray("borradas").length() == 0, "después de la última no hay nada nuevo");
             e = falla(() -> intruso.consultar("/api/borradas?desde=0")); ok(e != null && e.codigo == 401, "sin emparejar no se ve lo borrado");
             List<Cancion> todas = c.canciones("buscar="); ok(todas.size() == est.getInt("canciones"), "catálogo completo: " + todas.size());
+            // el cable y la identidad del computador
+            ok(Cliente.enElCable() != null && Cliente.enElCable().host.equals(Cliente.CABLE), "encuentra el computador por el cable"); c3.olvidarConexion(); ok(c3.conectar(true).cable(), "se conecta solo por el cable"); ok(c3.vive(), "confirma que sigue ahí");
+            c3.permitir(false); ok(!c3.conectado() && falla(() -> c3.consultar("/api/estado")).getMessage().contains("sin conexión"), "al desconectarse no sale nada más");
+            ok(new String(crudo(4747, "GET /api/hola HTTP/1.1\r\nConnection: close\r\n\r\n")).contains("\"programa\":\"lumo\"") && !new String(crudo(4747, "GET /api/hola?quien=" + "ab".repeat(32) + "&reto=" + "cd".repeat(32) + " HTTP/1.1\r\nConnection: close\r\n\r\n")).contains("firma"), "a un desconocido no le firma nada");
             // música que ya estaba en el celular
             JSONArray ya = new JSONArray(); for (int i = 0; i < 1500; i++) ya.put(new JSONObject().put("titulo", "Ajena número " + i).put("artista", "Nadie").put("album", "Nada").put("archivo", "x" + i + ".mp3").put("tamano", 1000 + i).put("duracion", 1234 + i).put("numero", 1));
             Cancion pr = todas.get(3); ya.put(700, new JSONObject().put("titulo", pr.titulo).put("artista", pr.artista).put("album", pr.album).put("archivo", "copiada.flac").put("tamano", pr.tamano).put("duracion", pr.duracion).put("numero", pr.numero));
@@ -91,7 +96,11 @@ public class PruebaCliente {
             ok(new String(crudo(4747, "GET / HTTP/1.1\r\nConnection: close\r\n\r\n"), "UTF-8").contains("Lumo Móvil"), "página de instalación");
             Random z = new Random(1); for (int i = 0; i < 300; i++) { byte[] g = new byte[z.nextInt(600)]; z.nextBytes(g); try (Socket s = new Socket("127.0.0.1", 4747)) { s.getOutputStream().write(g); if (i % 2 == 0) s.getOutputStream().write("\r\n\r\n".getBytes()); } catch (IOException w) { } }
             c.olvidarConexion(); ok(c.consultar("/api/estado").has("nombre"), "sigue en pie tras 300 envíos de datos al azar");
-            p.destroy(); p.waitFor(); c.olvidarConexion(); long t1 = System.currentTimeMillis(); e = falla(() -> c.consultar("/api/estado")); ok(e != null && e.codigo == 0 && System.currentTimeMillis() - t1 < 7000, "computador apagado: " + (e == null ? "" : e.getMessage()));
+            p.destroy(); p.waitFor();
+            // otra aplicación del celular ocupa el lugar del cable: no debe recibir la llave
+            final StringBuffer oido = new StringBuffer(); final ServerSocket falso = new ServerSocket(4747); Thread im = new Thread(() -> { try { while (true) try (Socket s = falso.accept()) { BufferedReader b = new BufferedReader(new InputStreamReader(s.getInputStream())); for (String l; (l = b.readLine()) != null && !l.isEmpty(); ) oido.append(l).append('\n'); String r0 = "{\"programa\":\"lumo\",\"nombre\":\"x\",\"conocido\":true,\"firma\":\"" + "0".repeat(64) + "\",\"canciones\":1}"; s.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Length: " + r0.length() + "\r\nConnection: close\r\n\r\n" + r0).getBytes()); } } catch (IOException z0) { } }); im.start();
+            c.olvidarConexion(); e = falla(() -> c.conectar()); falso.close(); ok(e != null && oido.indexOf("/api/hola") >= 0 && oido.indexOf("Bearer") < 0 && oido.indexOf(c.llave()) < 0, "un impostor no recibe la llave: " + (e == null ? "se conectó" : e.getMessage()));
+            c.olvidarConexion(); long t1 = System.currentTimeMillis(); e = falla(() -> c.consultar("/api/estado")); ok(e != null && e.codigo == 0 && System.currentTimeMillis() - t1 < 7000, "computador apagado: " + (e == null ? "" : e.getMessage()));
             c.cargar("{{{no es un perfil"); ok(!c.emparejado(), "perfil dañado no cierra la aplicación");
             ok(Cancion.limpiar("AC/DC: ¿Qué?").equals("AC_DC_ ¿Qué_") && Cancion.limpiar("...").equals("Sin nombre"), "nombres de archivo válidos");
         } finally { p.destroy(); }

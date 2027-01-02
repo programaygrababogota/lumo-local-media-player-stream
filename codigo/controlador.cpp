@@ -106,6 +106,7 @@ Controlador::Controlador(const QString &base, QObject *p)
     connect(&m_guardar, &QTimer::timeout, this, &Controlador::guardarSesion);
 
     servidor = new Servidor(base, QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) + "/lumo/conversiones");
+    connect(servidor, &Servidor::estado, this, [this](bool a, const QString &d) { if (a) puente.iniciar(d.toInt()); else puente.detener(); });
     servidor->moveToThread(&m_hiloServidor);
     m_hiloServidor.start();
 }
@@ -116,6 +117,7 @@ Controlador::~Controlador() {
     borrador.detener();
     copiador.detener(); copiador.wait();
     portadas.detener(); portadas.wait();
+    puente.detener();
     m_pararAnalisis = true;
     m_hilos.waitForDone();
     ModeloPistas::repetidas = nullptr;
@@ -306,6 +308,7 @@ void Controlador::explorar() {
 void Controlador::activarServidor(bool a) {
     ajustes.setValue("servidor/activo", a);
     const int p = puerto();
+    if (!a) puente.detener();
     QMetaObject::invokeMethod(servidor, [s = servidor, a, p] { a ? s->iniciar(p) : s->detener(); }, Qt::QueuedConnection);
 }
 
