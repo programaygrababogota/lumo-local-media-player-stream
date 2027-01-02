@@ -103,7 +103,7 @@ public class Descargas extends Service {
                 hilo = null;
                 if (!parar && !alto && Aplicacion.yo.base.contar(Base.PENDIENTE) > 0 && bi > 0) { onStartCommand(null, 0, 0); return; } // llegaron más mientras terminaba
                 if (bi + ma > 0) Aplicacion.yo.avisar(2, bi + (bi == 1 ? " canción descargada" : " canciones descargadas") + (ma > 0 ? ", " + ma + " con errores" : ""));
-                Aplicacion.yo.avisar(1, null);
+                Aplicacion.yo.avisar(1, null); if (bi > 0) Aplicacion.yo.respaldar();
                 terminar();
             } });
         }
@@ -164,12 +164,23 @@ public class Descargas extends Service {
     }
     private static class EscrituraFallida extends IOException { EscrituraFallida(IOException e) { super(e.getMessage(), e); } }
 
-    /** Borra la copia del celular; el original del computador no se toca. */
-    static void borrar(Context x, Cancion c) {
-        Cancion d = Aplicacion.yo.base.descargada(c.id);
-        if (d != null && d.externa) return; // la borra Android, con permiso: ver Principal.borrarExternas
-        if (d != null) try { x.getContentResolver().delete(Uri.parse(d.uri), null, null); } catch (RuntimeException e) { Errores.anotar("Borrar descarga", e); }
-        Aplicacion.yo.base.quitar(c.id);
-        Aplicacion.yo.avisar(1, null);
+    /** Borra la copia del celular y comprueba que el archivo ya no esté; el original del computador no se toca. Ver las constantes de Sincronia. */
+    static int borrar(Context x, Cancion c) {
+        Base b = Aplicacion.yo.base; Cancion d = b.guardada(c.id);
+        if (d == null) return Sincronia.NO_ESTABA;
+        if (d.externa) return Sincronia.SIN_PERMISO; // la borra Android, con permiso: ver Principal.borrarExternas
+        if (b.estado(c.id) != Base.LISTA || d.uri.isEmpty()) { b.quitar(c.id); return Sincronia.NO_ESTABA; }
+        int n = 0;
+        try { n = x.getContentResolver().delete(Uri.parse(d.uri), null, null); }
+        catch (SecurityException e) { return Sincronia.SIN_PERMISO; } // el archivo es de una instalación anterior
+        catch (RuntimeException e) { Errores.anotar("Borrar descarga", e); }
+        if (existe(x, d.uri)) return Sincronia.FALLO;
+        if (n == 0 && !Locales.permitido(x)) return Sincronia.SIN_PERMISO; // puede seguir ahí sin que se vea
+        b.quitar(c.id);
+        return n > 0 ? Sincronia.BORRADA : Sincronia.NO_ESTABA;
+    }
+    static boolean existe(Context x, String uri) {
+        try (android.database.Cursor q = x.getContentResolver().query(Uri.parse(uri), new String[]{MediaStore.Audio.Media._ID}, null, null, null)) { return q != null && q.moveToNext(); }
+        catch (RuntimeException e) { Errores.anotar("Comprobar un archivo", e); return true; } // sin poder comprobarlo no se da por borrado
     }
 }

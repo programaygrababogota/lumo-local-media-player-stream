@@ -119,6 +119,7 @@ Biblioteca::Biblioteca(const QString &archivo) : m_conexion("lumo-" + QUuid::cre
     ejecutar("CREATE TABLE IF NOT EXISTS dispositivos(id INTEGER PRIMARY KEY AUTOINCREMENT, nombre TEXT, huella BLOB UNIQUE, ultimo TEXT)");
     ejecutar("CREATE TABLE IF NOT EXISTS borradas(n INTEGER PRIMARY KEY AUTOINCREMENT, pista INTEGER NOT NULL, titulo TEXT, artista TEXT, ruta TEXT, fecha TEXT, reemplazo INTEGER DEFAULT 0, hecho INTEGER DEFAULT 0)");
     ejecutar("CREATE TABLE IF NOT EXISTS datos(clave TEXT PRIMARY KEY, valor TEXT)");
+    ejecutar("CREATE TABLE IF NOT EXISTS perfiles(aparato TEXT PRIMARY KEY, dispositivo INTEGER NOT NULL, datos BLOB NOT NULL, fecha TEXT)");
     ejecutar("CREATE TABLE IF NOT EXISTS escuchas(n INTEGER PRIMARY KEY AUTOINCREMENT, pista INTEGER NOT NULL, titulo TEXT, artista TEXT, fecha INTEGER NOT NULL)");
     ejecutar("CREATE INDEX IF NOT EXISTS i_escuchas ON escuchas(pista, fecha)");
     ejecutar("CREATE TABLE IF NOT EXISTS duplicados_ignorados(firma TEXT PRIMARY KEY)");
@@ -422,6 +423,19 @@ void Biblioteca::quitarDispositivo(qint64 id) { QSqlQuery q(m_db); correr(q, "DE
 
 // ---------------------------------------------------------------- borrado y cambios de lugar
 
+QByteArray Biblioteca::perfil(const QString &aparato) const {
+    QSqlQuery q(m_db);
+    correr(q, "SELECT datos FROM perfiles WHERE aparato=?", {aparato});
+    return q.next() ? qUncompress(q.value(0).toByteArray()) : QByteArray();
+}
+void Biblioteca::guardarPerfil(const QString &aparato, qint64 dispositivo, const QByteArray &datos) {
+    Transaccion t(m_db);
+    QSqlQuery q(m_db);
+    // El mismo celular con otra llave: se reinstaló la aplicación, y la llave anterior ya no existe.
+    correr(q, "DELETE FROM dispositivos WHERE id<>? AND id IN (SELECT dispositivo FROM perfiles WHERE aparato=?)", {dispositivo, aparato});
+    correr(q, "INSERT OR REPLACE INTO perfiles(aparato,dispositivo,datos,fecha) VALUES(?,?,?,?)", {aparato, dispositivo, qCompress(datos), QDateTime::currentDateTime().toString(Qt::ISODate)});
+    t.confirmar();
+}
 QString Biblioteca::identidad() {
     QSqlQuery q(m_db);
     correr(q, "INSERT OR IGNORE INTO datos VALUES('identidad',?)", {QUuid::createUuid().toString(QUuid::Id128)});

@@ -16,14 +16,16 @@ public class Sincronia {
         boolean descargada(long id);
         /** Está sonando o bajando en este momento: se borra después. */
         boolean ocupada(long id);
-        void borrar(Cancion c);
+        /** Borra el archivo y comprueba que ya no esté. Devuelve una de las constantes de abajo. */
+        int borrar(Cancion c);
     }
+    public static final int BORRADA = 0, NO_ESTABA = 1, SIN_PERMISO = 2, FALLO = 3;
     public static class Resultado {
-        public int borradas;
+        public final List<Cancion> borradas = new ArrayList<>();
         public long hasta;                                              // hasta dónde se puede dar por atendido
         public long aplazada;                                           // la que espera por estar en uso
         public final Map<Long, Cancion> cambios = new HashMap<>();      // borrada → la que se conservó, o nulo
-        public final List<Cancion> externas = new ArrayList<>();        // copiadas por cable: Android exige permiso para borrarlas
+        public final List<Cancion> externas = new ArrayList<>();        // Android exige permiso para borrarlas: las copió el usuario o son de otra instalación
         public final List<Cancion> reemplazos = new ArrayList<>();      // conservadas en el computador que aquí faltan
     }
 
@@ -40,7 +42,8 @@ public class Sincronia {
             r.cambios.put(id, queda);
             if (c != null) {
                 boolean estaba = a.descargada(id);
-                if (c.externa) r.externas.add(c); else { a.borrar(c); if (estaba) r.borradas++; }
+                int b = c.externa ? SIN_PERMISO : a.borrar(c);
+                if (b == SIN_PERMISO || b == FALLO) r.externas.add(c); else if (b == BORRADA && estaba) r.borradas.add(c);
                 if (queda != null && a.guardada(queda.id) == null) r.reemplazos.add(queda);
             }
             if (r.aplazada == 0) r.hasta = Math.max(r.hasta, n);

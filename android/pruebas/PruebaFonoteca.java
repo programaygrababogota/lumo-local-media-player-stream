@@ -36,7 +36,7 @@ public class PruebaFonoteca {
         Map<Seleccion.Elegido, List<Cancion>> pc = new LinkedHashMap<>(); pc.put(al, Arrays.asList(u, d, tr)); pc.put(li, Arrays.asList(zo, u));
         Seleccion.Plan p = Seleccion.calcular(pc, alm, false); ok(p.faltan.equals(Collections.singletonList(zo)) && zo.sincronizada && p.estan == 1 && p.enCamino == 2 && p.total == 4 && p.peso == 1000, "calcula lo que falta sin contar dos veces ni reintentar lo que falló");
         ok(Seleccion.calcular(pc, alm, true).faltan.size() == 2, "a pedido, sí reintenta"); ok(p.sobran.size() == 1 && p.sobran.get(0) == l.get(5), "sobra solo lo que trajo la sincronización y ya no está elegido"); ok(Arrays.equals(p.porElegido.get(li.clave()), new int[]{1, 2}), "avance de cada elegido");
-        pc.put(ar, new ArrayList<Cancion>()); p = Seleccion.calcular(pc, alm, false); ok(p.sobran.isEmpty() && p.ausentes.equals(Collections.singletonList("ABBA")), "si un nombre ya no aparece en el computador, no propone quitar nada");
+        pc.put(ar, new ArrayList<Cancion>()); p = Seleccion.calcular(pc, alm, false); ok(p.sobran.isEmpty() && p.ausentes.equals(Collections.singletonList(ar)), "si un nombre ya no aparece en el computador, no propone quitar nada");
         System.out.println(bien + " correctas, " + mal + " fallas"); System.exit(mal == 0 ? 0 : 1);
     }
 }

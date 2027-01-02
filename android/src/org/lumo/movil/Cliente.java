@@ -352,6 +352,25 @@ public class Cliente {
         catch (ErrorRed e) { if (e.codigo == 404) return null; throw e; }
     }
 
+    /** Cómo figuran hoy esas canciones en el computador. Faltan las que ya no tiene. Nulo: Lumo del computador es anterior a la versión 1.5.1. */
+    public java.util.Map<Long, Cancion> fichas(List<Long> ids) throws ErrorRed {
+        java.util.Map<Long, Cancion> r = new java.util.HashMap<>();
+        for (int i = 0; i < ids.size(); i += 250) {
+            StringBuilder s = new StringBuilder(); for (Long x : ids.subList(i, Math.min(ids.size(), i + 250))) s.append(s.length() == 0 ? "" : ",").append(x);
+            JSONObject o; try { o = consultar("/api/fichas?ids=" + s); } catch (ErrorRed e) { if (e.codigo == 404) return null; throw e; }
+            JSONArray a = o.optJSONArray("canciones"); for (int k = 0; a != null && k < a.length(); k++) { Cancion c = Cancion.de(a.optJSONObject(k)); r.put(c.id, c); }
+        }
+        return r;
+    }
+    /** Lo que este celular había dejado guardado en el computador; nulo si no hay nada o si su versión de Lumo es anterior. */
+    public JSONObject perfil(String aparato) throws ErrorRed {
+        try { return consultar("/api/perfil?aparato=" + aparato).optJSONObject("perfil"); } catch (ErrorRed e) { if (e.codigo == 404) return null; throw e; }
+    }
+    /** Devuelve falso si Lumo del computador es anterior y no sabe guardarlo. */
+    public boolean guardarPerfil(String aparato, JSONObject o) throws ErrorRed {
+        try { pedir("POST", raiz() + "/api/perfil?aparato=" + aparato, llave(), o, 30000); return true; } catch (ErrorRed e) { if (e.codigo == 404 || e.codigo == 405 || e.codigo == 413) return false; throw e; }
+    }
+
     /** Pregunta a qué canciones corresponde la música que ya está en el celular. Nulo: Lumo del computador es anterior a la versión 1.4. */
     public JSONObject coincidencias(JSONArray archivos) throws ErrorRed {
         try { return pedir("POST", raiz() + "/api/coincidencias", llave(), new JSONObject().put("archivos", archivos), 120000); }

@@ -136,7 +136,23 @@ Hay dos maneras, y sirven sin red inalámbrica:
 2. Marca artistas, álbumes o listas. Antes de descargar se muestra cuántas canciones faltan, cuánto pesan y cuánto espacio queda.
 3. Al conectarte de nuevo, lo que hayas agregado en el computador a esos artistas, álbumes o listas se descarga solo. Se puede desactivar.
 
+Si un artista o un álbum elegido cambia de nombre en el computador, Lumo Móvil lo sigue con el nombre nuevo. Si lo borraste desde Lumo, también sale del celular. Si desapareció por otra vía, pregunta si borras sus canciones o las conservas.
+
 Si quitas algo de la elección, Lumo ofrece borrar sus canciones del celular, pero no lo hace sin preguntar. Lo que descargaste a mano o copiaste tú no entra en esa oferta. Las listas sincronizadas también se ven sin conexión.
+
+### Registro de cambios
+
+Cada borrado se comprueba: Lumo mira que el archivo ya no esté en el celular y lo anota en **Ajustes, Registro de cambios**, junto con lo que se conservó, lo que no se pudo borrar y los elegidos que cambiaron. Al tocar una anotación se ven las canciones. En la pestaña «Sincronizar» solo queda lo que necesita una decisión.
+
+![Lo que espera una decisión, todo al día, el registro de cambios y la recuperación tras reinstalar](capturas/lumo-movil-registro.jpg)
+
+### Al reinstalar o actualizar
+
+Una versión nueva instalada encima conserva todo. Si desinstalas Lumo Móvil, Android borra sus datos, pero no la música; por eso el computador guarda una copia de lo elegido, de la lista de canciones descargadas y del registro. Al emparejar otra vez el mismo celular, con un código nuevo, se recupera todo y se revisa lo que se borró mientras tanto.
+
+- Da el permiso de música cuando lo pida. Sin él no se reconocen los archivos que ya estaban, y no se baja nada automáticamente.
+- Android pedirá confirmar los borrados de archivos anteriores a la reinstalación, porque para él son de otra aplicación.
+- La copia necesita Lumo 1.5.1 en el computador y que el celular se haya conectado al menos una vez con esa versión.
 
 ### Ajustes
 

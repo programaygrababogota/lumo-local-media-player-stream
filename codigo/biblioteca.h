@@ -77,6 +77,9 @@ public:
     QByteArray huellaPorResumen(const QByteArray &resumen) const; // resumen: SHA-256 de la huella; no la revela
     void tocarDispositivo(qint64 id);
     QVector<Dispositivo> dispositivos() const;
+    // Lo que cada celular tiene elegido y descargado, para recuperarlo si se reinstala la aplicación.
+    QByteArray perfil(const QString &aparato) const;
+    void guardarPerfil(const QString &aparato, qint64 dispositivo, const QByteArray &datos);
     void quitarDispositivo(qint64 id);
 
     // ---- Borrado: cada canción borrada a propósito deja constancia, para que el celular borre su copia.

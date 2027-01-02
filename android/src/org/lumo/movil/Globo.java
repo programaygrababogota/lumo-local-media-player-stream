@@ -16,7 +16,7 @@ class Globo extends TextView {
     private final Paint p = new Paint(); private final float d = getResources().getDisplayMetrics().density;
     private final Runnable fin = new Runnable() { @Override public void run() { if (Vidrio.quieto) setVisibility(View.GONE); else animate().alpha(0).setDuration(300).withEndAction(new Runnable() { @Override public void run() { setVisibility(View.GONE); } }).start(); } };
     Globo(Context c) {
-        super(c); setVisibility(GONE); setTextColor(0xff202020); setTextSize(TypedValue.COMPLEX_UNIT_SP, 14); setPadding(Math.round(44 * d), Math.round(11 * d), Math.round(14 * d), Math.round(11 * d)); setMinHeight(Math.round(42 * d)); setGravity(android.view.Gravity.CENTER_VERTICAL);
+        super(c); setVisibility(GONE); setTextColor(0xff202020); setTextSize(TypedValue.COMPLEX_UNIT_SP, 14); setPadding(Math.round(44 * d), Math.round(11 * d), Math.round(14 * d), Math.round(11 * d)); setMinHeight(Math.round(42 * d)); setMaxLines(5); setEllipsize(android.text.TextUtils.TruncateAt.END); setGravity(android.view.Gravity.CENTER_VERTICAL);
         setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { animate().cancel(); setVisibility(GONE); } });
         setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
     }

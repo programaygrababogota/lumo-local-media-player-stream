@@ -18,6 +18,7 @@
 #include <QRandomGenerator>
 #include <QStandardPaths>
 #include <QSysInfo>
+#include <QRegularExpression>
 #include <QUrl>
 #include <QUrlQuery>
 
@@ -185,7 +186,7 @@ private:
         bool ok = true;
         const qint64 largo = p.cab.contains("content-length") ? p.cab["content-length"].toLongLong(&ok) : 0;
         // Solo un celular emparejado puede enviar algo grande: la lista de la música que ya tiene.
-        const qint64 tope = largo > 65536 && l0[1] == "/api/coincidencias" && dispositivo(p) ? 4 * 1024 * 1024 : 65536;
+        const qint64 tope = largo > 65536 && (l0[1] == "/api/coincidencias" || l0[1].startsWith("/api/perfil?")) && dispositivo(p) ? 4 * 1024 * 1024 : 65536;
         if (!ok || largo < 0 || largo > tope || p.cab.contains("transfer-encoding")) { m_cerrar = true; fallo(413, "Contenido no admitido"); return; }
         if (m_b.size() < fin + 4 + largo) return;
         p.cuerpo = m_b.mid(fin + 4, largo);
@@ -218,6 +219,7 @@ private:
         const qint64 disp = dispositivo(p);
         if (!disp) return fallo(401, "Este dispositivo no está emparejado");
         if (p.camino == "/api/coincidencias") { if (p.metodo != "POST") return fallo(405, "Método no permitido"); return coincidencias(p); }
+        if (p.camino == "/api/perfil") return perfil(p, disp);
         if (p.metodo != "GET" && p.metodo != "HEAD") return fallo(405, "Método no permitido");
         Biblioteca &b = *m_srv->m_bib;
         const int desde = std::max(0, valor(p, "desde").toInt());
@@ -252,6 +254,14 @@ private:
                 ultimo = x.n;
             }
             return json({{"biblioteca", b.identidad()}, {"borradas", a}, {"ultimo", ultimo}, {"hayMas", v.size() == 500}});
+        }
+        // Cómo figuran hoy unas canciones que el celular ya conoce. Las que no vuelven ya no están en la biblioteca.
+        if (p.camino == "/api/fichas") {
+            QVector<qint64> ids;
+            for (const QString &x : valor(p, "ids").split(',', Qt::SkipEmptyParts)) if (const qint64 id = x.toLongLong(); id > 0 && ids.size() < 500) ids << id;
+            QJsonArray a;
+            for (const Pista &t : b.pistas(ids)) if (t.id) a.append(ficha(t));
+            return json({{"canciones", a}, {"total", b.total()}});
         }
         if (p.camino == "/api/artistas") return grupos(b.artistas(valor(p, "buscar")), "artistas", false);
         if (p.camino == "/api/albumes") return grupos(b.albumes(valor(p, "buscar"), p.q.hasQueryItem("artista") ? valor(p, "artista") + QString("") : QString()), "albumes", true);
@@ -323,6 +333,22 @@ private:
         const auto d = Convertidor::destinoPara(t, false);
         return {{"id", t.id}, {"titulo", t.titulo}, {"artista", t.artista}, {"albumArtista", t.albumArtista}, {"album", t.album}, {"numero", t.numero}, {"disco", t.disco}, {"duracion", t.duracionMs}, {"tamano", t.tamano},
             {"formato", t.formato}, {"frecuencia", t.frecuencia}, {"bits", t.bits}, {"tasa", t.tasa}, {"canales", t.canales}, {"extension", d.extension}, {"convertida", d.convertir}};
+    }
+    void perfil(const Peticion &p, qint64 disp) {
+        static const QRegularExpression forma("^[0-9a-f]{64}$");
+        const QString aparato = valor(p, "aparato");
+        if (!forma.match(aparato).hasMatch()) return fallo(400, "Falta identificar el celular");
+        if (p.metodo == "POST") {
+            QJsonParseError e;
+            const auto d = QJsonDocument::fromJson(p.cuerpo, &e);
+            if (e.error != QJsonParseError::NoError || !d.isObject()) return fallo(400, "Datos no válidos");
+            m_srv->m_bib->guardarPerfil(aparato, disp, p.cuerpo);
+            emit m_srv->dispositivosCambiados();
+            return json({{"guardado", true}});
+        }
+        if (p.metodo != "GET") return fallo(405, "Método no permitido");
+        const auto d = QJsonDocument::fromJson(m_srv->m_bib->perfil(aparato));
+        json({{"perfil", d.isObject() ? QJsonValue(d.object()) : QJsonValue()}});
     }
     // El celular describe la música que ya tiene y se le responde a qué canción corresponde cada archivo.
     void coincidencias(const Peticion &p) {

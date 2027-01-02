@@ -702,6 +702,20 @@ static void puente() {
     qputenv("PATH", antes); qunsetenv("LUMO_SYSFS"); qunsetenv("LUMO_DEVUSB");
 }
 
+static void perfiles() {
+    std::printf("— Copia de la sincronización del celular\n");
+    QTemporaryDir t; const QString a(64, 'a'), z(64, 'b');
+    Biblioteca b(t.filePath("p.db"));
+    const QByteArray h1(32, 1), h2(32, 2), h3(32, 3);
+    b.agregarDispositivo("Mi celular", h1); b.agregarDispositivo("Otro", h2);
+    comprobar(b.perfil(a).isEmpty(), "sin copia, nada que devolver");
+    b.guardarPerfil(a, b.dispositivoPorHuella(h1), "{\"uno\":1}"); b.guardarPerfil(z, b.dispositivoPorHuella(h2), "{\"dos\":2}");
+    comprobar(b.perfil(a) == "{\"uno\":1}" && b.perfil(z) == "{\"dos\":2}", "cada celular tiene la suya");
+    b.guardarPerfil(a, b.dispositivoPorHuella(h1), "{\"uno\":3}"); comprobar(b.perfil(a) == "{\"uno\":3}" && b.dispositivos().size() == 2, "la nueva reemplaza a la anterior y nadie pierde su llave");
+    b.agregarDispositivo("Mi celular", h3); b.guardarPerfil(a, b.dispositivoPorHuella(h3), "{}");
+    comprobar(!b.dispositivoPorHuella(h1) && b.dispositivoPorHuella(h2) && b.dispositivoPorHuella(h3), "al reinstalar, la llave vieja deja de servir y las demás siguen");
+}
+
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     const QString c = argc > 1 ? argv[1] : "/tmp/formatos", cual = argc > 2 ? argv[2] : "";
@@ -712,6 +726,7 @@ int main(int argc, char **argv) {
     if (cual.isEmpty() || cual == "duplicados") duplicados();
     if (cual.isEmpty() || cual == "cable") cable();
     if (cual.isEmpty() || cual == "puente") puente();
+    if (cual.isEmpty() || cual == "perfiles") perfiles();
     if (cual.isEmpty() || cual == "caratulas") caratulas();
     if (cual.isEmpty() || cual == "escuchas") escuchasYSugerencias();
     if (cual.isEmpty() || cual == "tipos") tiposDeArchivo();

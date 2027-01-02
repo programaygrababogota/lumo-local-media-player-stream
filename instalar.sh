@@ -19,7 +19,9 @@ if command -v pacman >/dev/null; then
   sudo pacman -U --noconfirm "$T"/paquete/lumo-reproductor-*.pkg.tar*
   rm -rf "$T"
 else
-  for p in cmake pkg-config c++; do command -v $p >/dev/null || { echo "Falta «$p». En Ubuntu: sudo apt install build-essential cmake pkg-config qt6-base-dev libqt6sql6-sqlite libavformat-dev libavcodec-dev libswresample-dev libpulse-dev libtagc0-dev ffmpeg"; exit 1; }; done
+  # Ubuntu 25.04 cambió el nombre de un paquete.
+  TAG=libtagc0-dev; if apt-cache show libtag-c-dev >/dev/null 2>&1; then TAG="libtag-dev libtag-c-dev"; fi
+  for p in cmake pkg-config c++; do command -v $p >/dev/null || { echo "Falta «$p». En Ubuntu: sudo apt install build-essential cmake pkg-config qt6-base-dev libqt6sql6-sqlite libavformat-dev libavcodec-dev libswresample-dev libpulse-dev $TAG ffmpeg"; exit 1; }; done
   cmake -S . -B compilacion -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/.local"
   cmake --build compilacion -j"$(nproc)"
   cmake --install compilacion

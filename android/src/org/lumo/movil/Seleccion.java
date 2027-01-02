@@ -28,6 +28,12 @@ public class Seleccion {
     /** Devuelve si quedó elegido. */
     public synchronized boolean alternar(Elegido e) { if (l.remove(e.clave()) != null) return false; l.put(e.clave(), e); return true; }
     public synchronized void quitar(Elegido e) { l.remove(e.clave()); }
+    /** El mismo elegido con otro nombre, en el mismo lugar de la lista. */
+    public synchronized void cambiar(Elegido viejo, Elegido nuevo) {
+        Map<String, Elegido> n = new LinkedHashMap<>();
+        for (Map.Entry<String, Elegido> e : l.entrySet()) { Elegido x = e.getKey().equals(viejo.clave()) ? nuevo : e.getValue(); if (!n.containsKey(x.clave())) n.put(x.clave(), x); }
+        l.clear(); l.putAll(n);
+    }
     /** Con otra biblioteca los artistas y álbumes siguen valiendo; las listas, no. */
     public synchronized void quitarListas() { java.util.Iterator<Elegido> i = l.values().iterator(); while (i.hasNext()) if (i.next().tipo.equals(LISTA)) i.remove(); }
     public synchronized String guardar() {
@@ -51,7 +57,9 @@ public class Seleccion {
     /** Lo que hay que hacer para quedar al día. */
     public static class Plan {
         public final List<Cancion> faltan = new ArrayList<>(), sobran = new ArrayList<>();
-        public final List<String> ausentes = new ArrayList<>();          // elegidos que ya no existen en el computador
+        public final List<Elegido> ausentes = new ArrayList<>();         // elegidos que ya no existen en el computador
+        public final Map<Elegido, List<Cancion>> esperan = new LinkedHashMap<>(); // y lo que queda de ellos en el celular
+        public List<Cancion> porDecidir() { List<Cancion> r = new ArrayList<>(); Set<Long> v = new HashSet<>(); for (List<Cancion> x : esperan.values()) for (Cancion c : x) if (v.add(c.id)) r.add(c); return r; }
         public final Map<String, int[]> porElegido = new LinkedHashMap<>(); // clave → {en el celular, en total}
         public int estan, enCamino, total; public long peso;
     }
@@ -61,7 +69,7 @@ public class Seleccion {
         Plan p = new Plan(); Set<Long> vistas = new HashSet<>();
         for (Map.Entry<Elegido, List<Cancion>> e : pc.entrySet()) {
             int aqui = 0;
-            if (e.getValue().isEmpty() && !e.getKey().tipo.equals(LISTA)) p.ausentes.add(e.getKey().nombre);
+            if (e.getValue().isEmpty() && !e.getKey().tipo.equals(LISTA)) p.ausentes.add(e.getKey());
             for (Cancion c : e.getValue()) {
                 int s = a.estado(c.id);
                 if (s == Estado.LISTA) aqui++;

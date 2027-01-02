@@ -84,6 +84,18 @@ public class Base extends SQLiteOpenHelper {
         ContentValues v = new ContentValues(); v.put("estado", estado); v.put("error", error); v.put("datos", c.json().toString());
         if (getWritableDatabase().update("descargas", v, "id=" + c.id, null) > 0) { estados.put(c.id, estado); cambio(); }
     }
+    /** Corrige los datos de canciones que ya están, sin cambiar su estado. */
+    synchronized void corregir(List<Cancion> l) {
+        if (l.isEmpty()) return;
+        SQLiteDatabase d = getWritableDatabase(); d.beginTransaction();
+        try {
+            for (Cancion c : l) { ContentValues v = new ContentValues(); v.put("datos", c.json().toString()); v.put("artista", c.albumArtista); v.put("album", c.album); d.update("descargas", v, "id=" + c.id, null); }
+            d.setTransactionSuccessful();
+        } finally { d.endTransaction(); }
+        cambio();
+    }
+    /** Las del computador que están en este celular. */
+    synchronized List<Cancion> presentes() { List<Cancion> l = new ArrayList<>(); for (Descarga d : todas()) if (d.estado == LISTA && d.c.id > 0) l.add(d.c); return l; }
     synchronized void quitar(long id) { getWritableDatabase().delete("descargas", "id=" + id, null); estados.remove(id); cambio(); }
     synchronized void quitarPendientes() { getWritableDatabase().delete("descargas", "estado IN(" + PENDIENTE + "," + FALLIDA + ")", null); java.util.Iterator<Integer> i = estados.values().iterator(); while (i.hasNext()) { int e = i.next(); if (e == PENDIENTE || e == FALLIDA) i.remove(); } }
     synchronized void reintentar() { getWritableDatabase().execSQL("UPDATE descargas SET estado=" + PENDIENTE + ",error=NULL WHERE estado=" + FALLIDA); for (Map.Entry<Long, Integer> e : estados.entrySet()) if (e.getValue() == FALLIDA) e.setValue(PENDIENTE); }

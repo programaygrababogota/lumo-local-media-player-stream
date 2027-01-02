@@ -12,7 +12,7 @@ class Ajustes {
     final LinearLayout vista;
     private final Principal p; private final Aplicacion app; private final Tono t = Tono.t;
     private final LinearLayout todo;
-    private TextView equipo, equipoDetalle, sonido, musica, espacio;
+    private TextView equipo, equipoDetalle, sonido, musica, espacio, cambios;
     private Vidrio.Luz luz; private android.widget.Button conectar;
 
     Ajustes(Principal x) {
@@ -75,6 +75,7 @@ class Ajustes {
         fila(l, Vidrio.SINCRONIZAR, VERDE, "Elegir qué sincronizar", "Artistas, álbumes y listas que siempre estarán aquí", null, 0, new View.OnClickListener() { @Override public void onClick(View v) { if (!app.enlace.enLinea()) { p.aviso("Conéctate a tu computador para elegir"); return; } p.cerrarAjustes(); p.elegir(true); } });
         interruptor(l, Vidrio.BAJAR, VERDE, "Sincronizar al conectar", "Baja solo lo nuevo de lo que elegiste", "sincronizarAlConectar", true, new Runnable() { @Override public void run() { app.sincronizarSeleccion(false); } });
         interruptor(l, Vidrio.BASURA, NARANJA, "Borrar también aquí", "Lo que borres en el computador sale del celular", "borrarConPc", true, new Runnable() { @Override public void run() { app.sincronizar(true); } });
+        cambios = fila(l, Vidrio.TEXTO, GRIS, "Registro de cambios", " ", null, 0, new View.OnClickListener() { @Override public void onClick(View v) { p.verHistorial(); } });
     }
     private void sonido() {
         LinearLayout l = tarjeta("Sonido");
@@ -108,6 +109,7 @@ class Ajustes {
         equipoDetalle.setText(e == Enlace.CONECTADO ? "Conectado " + app.enlace.via() : e == Enlace.BUSCANDO ? "Buscando…" : hay ? "Modo sin conexión" : "Empareja uno para traer tu música");
         conectar.setText(e == Enlace.CONECTADO ? "Desconectar" : e == Enlace.BUSCANDO ? "Cancelar" : hay ? "Conectar" : "Emparejar"); conectar.setBackground(new Vidrio.Pildora(e == Enlace.SIN ? t.acento : Tono.mezcla(t.medio, t.bajo, 0.5f), p.d)); conectar.setPadding(p.px(14), 0, p.px(14), 0);
         Ecualizacion q = app.sonido.eq; int n = q.preajuste(); sonido.setText(!q.activo ? "Ecualizador apagado" : n < 0 ? "Personalizado" : Ecualizacion.NOMBRES[n]);
+        Movimientos.Movimiento u = app.movimientos.ultimo(); cambios.setText(u == null ? "Lo que se borre o cambie queda anotado aquí" : u.titulo + " · " + Historial.dia(u.fecha));
         musica.setText(Locales.permitido(p) ? "Por si copiaste algo y todavía no aparece" : "Falta el permiso: solo se ve lo que baja Lumo");
         app.ejecutar(new Aplicacion.Tarea<String>() {
             @Override public String hacer() { int c = 0; for (Base.Descarga x : app.base.todas()) if (x.estado == Base.LISTA && !x.c.externa) c++; return c == 0 ? "No hay descargas" : Fonoteca.cuantas(c) + " · " + Principal.tamano(app.base.peso()) + ". Quedan " + Principal.tamano(Aplicacion.libre()) + " libres"; }
